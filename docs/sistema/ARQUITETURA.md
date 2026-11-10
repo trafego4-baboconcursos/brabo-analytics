@@ -4479,7 +4479,11 @@ SELECT; `postgres` e `service_role` intactos, ETL seguiu gravando). Índice
 `idx_hotmart_oficial_data_da_transacao` btree em `hotmart_oficial(data_da_transacao)`, 23 MB, válido;
 teve de ser sem `CONCURRENTLY` porque o SQL Editor roda a aba numa transação (a primeira tentativa,
 tudo numa aba só, falhou e desfez o REVOKE junto). Planner já usa o índice para faixa de texto
-(`Index Cond` em epoch de 13 dígitos). Atenção: tabela `comercial_*` nova criada pelo `DDL` nasce com os
+(`Index Cond` em epoch de 13 dígitos). **Mais tarde no mesmo dia:** Michel subiu o pré-filtro (e43a56d) e pediu o
+índice parcial `idx_hotmart_oficial_data_outros_formatos` (`WHERE data_da_transacao !~ '^(\d{13}$|\d{4}-\d{2}-\d{2})'`,
+mesmo texto de `PREDICADO_OUTROS_FORMATOS`), criado pelo Mateus: 32 kB, 231 linhas. `EXPLAIN ANALYZE` da leitura
+de outubro depois disso: zero Seq Scan, três Index Scans (ISO, epoch, outros) + PK do estado, 1,2 s aqui pela
+rede devolvendo 15 mil linhas; Michel mediu 16 ms no servidor para ISO+epoch. Atenção: tabela `comercial_*` nova criada pelo `DDL` nasce com os
 grants padrão do schema; repetir o REVOKE para ela.
 
 **O que fica pendente e com quem.** Banco (eu, com OK do Mateus): revogar

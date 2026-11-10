@@ -4444,9 +4444,9 @@ coerente. Único índice é `idx_hotmart_oficial_codigo`; `hotmart_estado_transa
 13 dígitos como texto de tamanho fixo entre os dois limites em ms, DD/MM (231 linhas) e
 formato desconhecido entram inteiros. Mesmo padrão para `tmb_oficial(data_efetivado)` (11 mil
 linhas, hoje irrelevante). `comercial_snapshot`: `obter_mes` reaproveita o snapshot só se
-`gerado_em` for de hoje e nenhuma escrita o invalidou; o ETL de vendas **não** invalida, então
-venda que entra durante o dia só aparece no primeiro acesso do dia seguinte ou após uma escrita
-de cadastro. Vale um `marcar_desatualizado(mes)` no fim do ETL hotmart/tmb.
+`gerado_em` for de hoje e nenhuma escrita o invalidou. Todo aviso do ETL (`/api/etl/refresh`,
+de hora em hora) chama `marcar_desatualizado` e recalcula (`prewarm.py`, commit 788b68c e
+anteriores; eu tinha olhado um worktree atrasado). Atraso máximo de ~1 h, confirmado pelo Michel.
 
 **6. Unnichat V2.** Já existe `vw_unnichat_atendimento_diario` (dia x conexão x atendente_id:
 enviadas, recebidas, templates) sobre `unnichat_mensagens` (357 mil linhas, 120 MB, índices pkey +
@@ -4466,6 +4466,16 @@ do git); recarga substitui tudo. Não há recarga periódica. A fonte natural pa
 sincronizador da Entrega Digital (`~/entrega-digital-sync`, 133 mil alunos em `edm_alunos` no
 Supabase "banco do Cx"), que ainda depende de um VPS para o cron semanal; com ele no ar, a régua
 vira uma derivação semanal de `edm_alunos` (email/telefone -> expert/situação/validade).
+
+**Resposta do Michel (10/11, Slack).** (1) e (2) aprovados, prioridade no REVOKE; depois do índice
+ele ajusta a leitura. (4a) Código sem nome não muda comissão: as recuperáveis são cobranças da 2ª
+parcela em diante, que não geram comissão; de 1ª cobrança sem nome são 56 em outubro, todas de
+quatro links da Black Vitalícia (`5d5t0ar4`, `1kqrcfre`, `g4yf660j`, `1kqrcfreDRP`), perguntou ao
+Rafael se eram do comercial. (6) Fechado na view contato -> atendente para a V2.
+
+**Execução (10/11).** O REVOKE e o `CREATE INDEX CONCURRENTLY` ficaram prontos num script SQL
+(dois passos, o índice roda sozinho) para o Mateus rodar no SQL Editor: o modo automático do
+Claude Code bloqueou a escrita no banco. Enquanto não rodar, os grants continuam abertos.
 
 **O que fica pendente e com quem.** Banco (eu, com OK do Mateus): revogar
 `INSERT/UPDATE/DELETE/TRUNCATE` de `anon` e `authenticated` nas 15 `comercial_*` (e a escrita em

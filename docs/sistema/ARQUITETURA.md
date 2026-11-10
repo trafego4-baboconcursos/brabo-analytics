@@ -2,8 +2,11 @@
 titulo: "Arquitetura do Brabo Analytics — 2026-11-03"
 area: sistema
 status: vigente
-atualizado: 2026-11-06
+atualizado: 2026-11-10
 responde:
+  - "validacao da area comercial e dos bancos que ela usa (ticket michel 10/11/2026)"
+  - "anon tem acesso total as tabelas comercial_"
+  - "por que a leitura mensal do comercial demora (seq scan hotmart_oficial)"
   - "como agendar pausa de anuncio no etl"
   - "como o sistema funciona por dentro"
   - "onde fica o encurtador de links (substituto do bitly)"
@@ -396,6 +399,9 @@ relacionados:
 >
 >
 > **Comercial — fase 2 (2026-11-06)**
+>
+>
+> **Comercial — validação da área e dos bancos (2026-11-10)**
 >
 
 <!-- SUMARIO:FIM -->
@@ -4377,3 +4383,93 @@ Inconsistências e trava o fechamento desse mês até o gestor decidir ("tira" v
 que falta, em lote numa transação, idempotente; semeia `comercial_acessos` só se a tabela estiver
 vazia, para não devolver acesso removido; `--migrar` = só tabelas e migrações, sem dados) e `scripts/comercial_conciliar.py --cadastros banco|planilha` (sistema ×
 planilha usando os cadastros do banco ou da planilha).
+
+## Comercial — validação da área e dos bancos (2026-11-10)
+
+Resposta ao ticket do Michel (Growth, pedido do Vinícius) para validar `/comercial` e os bancos
+que ela usa antes de o time passar a usar a área. Validação feita por mim (Mateus) só com
+leitura: scripts na pasta de rascunho da sessão, nenhum comando de escrita no banco. Os sete
+itens do ticket, com o que medi e o que falta:
+
+**1. Estrutura das `comercial_*` (banco operacional `xmkamphbptpcibaixzxt`).** As 15 tabelas
+do `DDL` de `frontend/db_readers/comercial.py` existem e batem coluna a coluna com o código
+(vendedores 5, regras_percentual 20, valores_base 317, participacoes 0, atribuicoes 239, ofertas
+150, acessos 2, historico 1, snapshot 2, fechamentos 0, demais 0). Chaves naturais únicas
+presentes. **Achado crítico:** nenhuma tabela `comercial_*` tem RLS, e `anon` e `authenticated`
+têm `DELETE, INSERT, UPDATE, TRUNCATE` em todas, herdados dos *default privileges* do schema
+`public` (padrão Supabase). Qualquer um com a chave anon do projeto pode alterar regra, base ou
+atribuição de comissão pelo PostgREST, sem passar pela guarda nem pelo histórico. Em
+`pg_stat_statements` só o papel `postgres` tocou essas tabelas (112 comandos, 6.699 chamadas);
+`anon`/`authenticated` nunca. Revogar os grants de `anon`/`authenticated` nas `comercial_*` não
+quebra nada que esteja em uso. O mesmo vale para `hotmart_oficial` e `tmb_oficial` (sem RLS, grants
+totais), mas aí `anon` **já faz leituras** (192 e 111 chamadas, filtros por código/pedido/data,
+cara de automação n8n), então revogar escrita sem revogar leitura. `launch_config` tem RLS.
+
+**2. Guarda de escrita.** `exigir_so_comercial` barrou todos os 15 casos adversos que testei
+(segundo comando após `;`, subselect em `hotmart_oficial`, `RETURNING`, `UPDATE` fora da lista,
+`pg_sleep`, tabela entre aspas, comentário `--`, `OR 1=1` num `DELETE` registrado). Aceita
+qualquer `INSERT INTO comercial_<x>` mesmo que a tabela não exista (o banco recusa; é por
+desenho) e não bloqueia `lo_import`, irrelevante porque todo SQL é constante no módulo. As 25
+funções públicas de escrita usam `_transacao` + `_gravar` + `_historico` na **mesma conexão**;
+os `execute` diretos em `nova_regra`, `nova_participacao`, `fechar_mes`, `reabrir_mes` são
+SELECTs de apoio. `snapshot.put`/`marcar_desatualizado` gravam fora de `_gravar` mas passam a
+guarda e só tocam `comercial_snapshot`. Suíte Comercial: 590 testes passando.
+
+**3. Leituras.** Confirmado pelas constantes: `_SQL_HOTMART_PERIODO`/`_SQL_HOTMART_EXTRA`/
+`_SQL_NOMES` (`hotmart_oficial` + `hotmart_estado_transacao`), `_SQL_TMB` (`tmb_oficial`),
+`_SQL_JANELAS` (`launch_config`). Nada lê `hotmart_clean_oficial`/`tmb_clean_oficial`.
+
+**4. Achados de dado, medidos em out/2026** (`hotmart_oficial` tem 518.417 linhas, 401 MB;
+`data_da_transacao` em três formatos: ISO 488.818, epoch ms 66.301, DD/MM 231; desde jul/26 tudo
+que entra pela API é epoch de 13 dígitos). (a) Vendas aprovadas sem `nome_deste_preco`: **1.181 de
+8.993 no mês (13%)**, não ~100. Todas têm `codigo_do_preco`; são 52 códigos, 39 deles aparecem
+com nome em outra linha da tabela (881 vendas recuperáveis por `_SQL_NOMES`), 13 códigos nunca
+tiveram nome (300 vendas, o maior é `sf0r75ul` "Mentoria Vitalícia - BBSA" com 482). Só 15 dos
+52 estão em `comercial_ofertas`. (b) Linhas da API: `faturamento_liquido` vem NULL em todas;
+`valor_de_compra_com_impostos = valor_de_compra_sem_impostos + taxa_de_processamento` em 70% das
+com nome (5.461/7.812) e 89% das sem nome (1.051/1.181); o resto difere (parcelamento/imposto).
+(c) TMB: `criado_em` ISO 7.966 / DD/MM 3.578; `data_efetivado` ISO 7.595 / vazio 2.685 / DD/MM
+1.265; `_SQL_TMB` já normaliza os dois formatos. (d) TMB cancelado com `data_efetivado`: **277**
+(274 "Cancelado" + 3 "Cancelado / Solicitação Criada"), 258 no ticket; 255 têm
+`data_cancelamento`; `calculo.py` trata como `cancelada` (linha negativa até 7 dias).
+
+**5. Desempenho.** `EXPLAIN (ANALYZE, BUFFERS)` da `_SQL_HOTMART_PERIODO` de outubro: Parallel
+Seq Scan em `hotmart_oficial` (540 mil linhas lidas, 15.477 devolvidas, 49.674 páginas = 388 MB
+vindas do disco), 3,2 s aqui com a tabela parcialmente em cache; 13 s em produção sob carga é
+coerente. Único índice é `idx_hotmart_oficial_codigo`; `hotmart_estado_transacao` tem PK em
+`codigo_da_transacao` (join ok). O `CASE` que monta `_data_aprox` não é indexável (usa
+`to_char`/`AT TIME ZONE`). Proposta em duas partes: índice btree simples em
+`hotmart_oficial(data_da_transacao)` (banco, posso aplicar) e, no código (Michel), um pré-filtro
+*sargável* no texto cru antes do `CASE`: ISO `data_da_transacao >= 'AAAA-MM-DD' AND < ...`, epoch
+13 dígitos como texto de tamanho fixo entre os dois limites em ms, DD/MM (231 linhas) e
+formato desconhecido entram inteiros. Mesmo padrão para `tmb_oficial(data_efetivado)` (11 mil
+linhas, hoje irrelevante). `comercial_snapshot`: `obter_mes` reaproveita o snapshot só se
+`gerado_em` for de hoje e nenhuma escrita o invalidou; o ETL de vendas **não** invalida, então
+venda que entra durante o dia só aparece no primeiro acesso do dia seguinte ou após uma escrita
+de cadastro. Vale um `marcar_desatualizado(mes)` no fim do ETL hotmart/tmb.
+
+**6. Unnichat V2.** Já existe `vw_unnichat_atendimento_diario` (dia x conexão x atendente_id:
+enviadas, recebidas, templates) sobre `unnichat_mensagens` (357 mil linhas, 120 MB, índices pkey +
+`enviada_em`; agregação de 30 dias por atendente custa 0,6 s). `atendente_id` é NULL em 25 a 60%
+das mensagens por mês (automação/bot). `unnichat_atendentes` dá id -> nome (18, inclui Rafael Lago e
+Rafael Batista). Ligar venda a atendente só por telefone, normalizando dígitos: Unnichat guarda
+`5512997287829`, Hotmart `11947561829` (sem 55), TMB `+55 83 98811-5229`. Cobertura em out/2026
+pelos 11 últimos dígitos contra `unnichat_contatos`: Hotmart 883 de 4.239 compradores (21%, 860
+com atendente); TMB 17 de 20. Ou seja, dá para atribuir uma minoria das vendas Hotmart e quase
+todas as TMB. Recomendo uma view `vw_unnichat_contato_atendente` (telefone normalizado ->
+atendente_id, última interação) em vez de agregar `unnichat_mensagens` a cada pedido.
+
+**7. `aluno_regua` (banco analítico).** 88.469 linhas, **uma única foto**: `referencia`
+2026-10-01, carregada em 2026-10-08 por `scripts/carregar_regua_alunos.py` a partir do CSV da API
+da plataforma + listas de ex-aluno do Active (pasta `analises/<lanc>/publico/aluno-api/`, fora
+do git); recarga substitui tudo. Não há recarga periódica. A fonte natural para automatizar é o
+sincronizador da Entrega Digital (`~/entrega-digital-sync`, 133 mil alunos em `edm_alunos` no
+Supabase "banco do Cx"), que ainda depende de um VPS para o cron semanal; com ele no ar, a régua
+vira uma derivação semanal de `edm_alunos` (email/telefone -> expert/situação/validade).
+
+**O que fica pendente e com quem.** Banco (eu, com OK do Mateus): revogar
+`INSERT/UPDATE/DELETE/TRUNCATE` de `anon` e `authenticated` nas 15 `comercial_*` (e a escrita em
+`hotmart_oficial`/`tmb_oficial`, mantendo a leitura que o n8n usa), criar o índice em
+`hotmart_oficial(data_da_transacao)`. Código (Michel): pré-filtro sargável nas duas leituras,
+invalidação do snapshot pós-ETL, view de contato -> atendente, cadastro dos 13 códigos de preço
+sem nome em `comercial_ofertas`, recarga da régua.

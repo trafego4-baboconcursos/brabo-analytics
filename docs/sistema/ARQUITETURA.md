@@ -4473,9 +4473,14 @@ parcela em diante, que não geram comissão; de 1ª cobrança sem nome são 56 e
 quatro links da Black Vitalícia (`5d5t0ar4`, `1kqrcfre`, `g4yf660j`, `1kqrcfreDRP`), perguntou ao
 Rafael se eram do comercial. (6) Fechado na view contato -> atendente para a V2.
 
-**Execução (10/11).** O REVOKE e o `CREATE INDEX CONCURRENTLY` ficaram prontos num script SQL
-(dois passos, o índice roda sozinho) para o Mateus rodar no SQL Editor: o modo automático do
-Claude Code bloqueou a escrita no banco. Enquanto não rodar, os grants continuam abertos.
+**Execução (10/11, feita pelo Mateus no SQL Editor).** `REVOKE INSERT, UPDATE, DELETE, TRUNCATE`
+de `anon` e `authenticated` nas 15 `comercial_*` + `hotmart_oficial` + `tmb_oficial` (ficaram só com
+SELECT; `postgres` e `service_role` intactos, ETL seguiu gravando). Índice
+`idx_hotmart_oficial_data_da_transacao` btree em `hotmart_oficial(data_da_transacao)`, 23 MB, válido;
+teve de ser sem `CONCURRENTLY` porque o SQL Editor roda a aba numa transação (a primeira tentativa,
+tudo numa aba só, falhou e desfez o REVOKE junto). Planner já usa o índice para faixa de texto
+(`Index Cond` em epoch de 13 dígitos). Atenção: tabela `comercial_*` nova criada pelo `DDL` nasce com os
+grants padrão do schema; repetir o REVOKE para ela.
 
 **O que fica pendente e com quem.** Banco (eu, com OK do Mateus): revogar
 `INSERT/UPDATE/DELETE/TRUNCATE` de `anon` e `authenticated` nas 15 `comercial_*` (e a escrita em

@@ -30,6 +30,70 @@ def _limite_statement_timeout_ms() -> int:
     return v if 1000 <= v <= 600000 else 30000
 
 
+# ---------------------------------------------------------------- custo por consulta (26/11/26)
+# Os dois bancos passam pelo pooler do Supabase em modo transação (porta 6543), a ~0,2 s de ida e
+# volta. Antes, cada uso de conexão custava 5 idas e voltas (~1 s): pre-ping (SELECT 1), BEGIN,
+# SET statement_timeout no checkout, a consulta e o ROLLBACK da devolução. Agora:
+#  - o limite vai como `SET LOCAL statement_timeout` colado na PRIMEIRA consulta de cada
+#    transação (mesma ida e volta). LOCAL = só vale naquela transação, que é o que o modo
+#    transação do pooler exige (cada transação pode cair num backend diferente);
+#  - o teste de vida (SELECT 1) só roda em conexão parada há mais de `_PING_SE_PARADA_S`;
+#    a que falha no teste é descartada e o pool abre outra (DisconnectionError).
+# Fora do prefixo: conexão em autocommit (REFRESH ... CONCURRENTLY, VACUUM e afins não podem
+# ir numa mensagem com outro comando) e cursor nomeado (o DECLARE não aceita dois comandos);
+# executemany recebe o SET LOCAL numa execução separada. Conexão bruta (`raw_connection()`)
+# não passa pelos eventos de cursor: script que a usa define o próprio limite.
+_PING_SE_PARADA_S = 60
+_SQL_ESCRITA = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "DROP", "ALTER")
+
+
+def _sql_timeout(limite_ms: int) -> str:
+    return f"SET LOCAL statement_timeout = {int(limite_ms)}"
+
+
+def _bloquear_escrita_somente_leitura(statement: str) -> None:
+    stmt_upper = statement.strip().upper()
+    if stmt_upper.startswith(_SQL_ESCRITA):
+        for table in READONLY_TABLES:
+            if table.upper() in stmt_upper:
+                raise PermissionError(f"Escrita bloqueada: tabela '{table}' é somente leitura.")
+
+
+def _antes_de_executar(info: dict, cursor, statement: str, executemany: bool,
+                       limite_ms: int, readonly_guard: bool) -> str:
+    """Guarda de escrita (no SQL original) e o limite de tempo na 1ª consulta da transação.
+    Devolve o SQL a executar."""
+    if readonly_guard:
+        _bloquear_escrita_somente_leitura(statement)
+    if not info.pop("timeout_pendente", False):
+        return statement
+    dbapi = getattr(cursor, "connection", None)
+    if getattr(dbapi, "autocommit", False):
+        return statement  # sem transação: SET LOCAL não teria efeito e o prefixo quebraria VACUUM/REFRESH
+    if executemany or getattr(cursor, "name", None):
+        aux = dbapi.cursor() if dbapi is not None else cursor
+        aux.execute(_sql_timeout(limite_ms))
+        if aux is not cursor:
+            aux.close()
+        return statement
+    return f"{_sql_timeout(limite_ms)}; {statement}"
+
+
+def _testar_conexao_parada(dbapi_conn, info: dict, agora: float) -> None:
+    """Checkout: só testa a conexão que ficou parada; a morta é trocada pelo pool."""
+    from sqlalchemy import exc as sa_exc
+    usada = info.get("usada_em")
+    if usada is None or agora - usada < _PING_SE_PARADA_S:
+        return
+    try:
+        cur = dbapi_conn.cursor()
+        cur.execute("SELECT 1")
+        cur.close()
+        dbapi_conn.rollback()
+    except Exception as exc:  # noqa: BLE001 — qualquer falha aqui = conexão inútil
+        raise sa_exc.DisconnectionError(f"conexão parada não respondeu: {exc}") from exc
+
+
 def make_engine(env_var: str, readonly_guard: bool = False):
     """Cria uma engine SQLAlchemy configurada a partir da URL em `env_var`.
 
@@ -37,6 +101,7 @@ def make_engine(env_var: str, readonly_guard: bool = False):
     contra as tabelas em READONLY_TABLES (usado pelo frontend, que só lê essas
     tabelas — quem escreve nelas é o ETL, com readonly_guard=False).
     """
+    import time
     from sqlalchemy import event
     from sqlalchemy.engine import URL as SA_URL
     from urllib.parse import urlparse, unquote
@@ -55,28 +120,25 @@ def make_engine(env_var: str, readonly_guard: bool = False):
             database=(p.path or "/postgres").lstrip("/"),
         ),
         pool_size=pool["pool_size"], max_overflow=pool["max_overflow"],
-        pool_timeout=60, pool_recycle=1800, pool_pre_ping=True,
+        pool_timeout=60, pool_recycle=1800, pool_pre_ping=False,  # teste só da parada (abaixo)
     )
 
     _LIMITE_MS = _limite_statement_timeout_ms()
 
-    @event.listens_for(eng, "checkout")
-    def _set_statement_timeout(dbapi_conn, connection_record, connection_proxy):
-        # SET via SQL (não connect_args={"options": ...}) porque em pooler de
-        # transaction mode (porta 6543) a conexão física é compartilhada entre
-        # clientes diferentes — opções de startup só valem na primeira vez que
-        # aquela conexão física foi aberta, não a cada checkout. Rodar o SET
-        # aqui garante o limite de 30s em qualquer modo do pooler.
-        cursor = dbapi_conn.cursor()
-        cursor.execute(f"SET statement_timeout = {_LIMITE_MS}")
-        cursor.close()
+    @event.listens_for(eng, "checkin")
+    def _marcar_uso(dbapi_conn, connection_record):
+        connection_record.info["usada_em"] = time.monotonic()
 
-    if readonly_guard:
-        @event.listens_for(eng, "before_cursor_execute")
-        def _block_writes(conn, cursor, statement, parameters, context, executemany):
-            stmt_upper = statement.strip().upper()
-            if stmt_upper.startswith(("INSERT", "UPDATE", "DELETE", "TRUNCATE", "DROP", "ALTER")):
-                for table in READONLY_TABLES:
-                    if table.upper() in stmt_upper:
-                        raise PermissionError(f"Escrita bloqueada: tabela '{table}' é somente leitura.")
+    @event.listens_for(eng, "checkout")
+    def _checkout(dbapi_conn, connection_record, connection_proxy):
+        _testar_conexao_parada(dbapi_conn, connection_record.info, time.monotonic())
+
+    @event.listens_for(eng, "begin")
+    def _nova_transacao(conn):
+        conn.info["timeout_pendente"] = True
+
+    @event.listens_for(eng, "before_cursor_execute", retval=True)
+    def _antes(conn, cursor, statement, parameters, context, executemany):
+        return _antes_de_executar(conn.info, cursor, statement, executemany,
+                                  _LIMITE_MS, readonly_guard), parameters
     return eng

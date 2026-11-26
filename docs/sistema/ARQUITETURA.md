@@ -2803,6 +2803,24 @@ Telas, gravação e fechamento da área Comercial ([[PLANO_AREA_COMERCIAL_COMISS
 
 **Vendas da Hotmart Brabo Editora no comercial (2026-11-30, Rafael: a venda HP3169195746 não aparecia para reivindicar).** Desde 19/11/26 a conta Brabo Editora também vende Black Vitalícia 2026, Mentoria Vitalícia BBSA e apostilas pelo comercial (nome do preço com "COM. LEAD - AT9" etc.), mas o motor só lia a `hotmart_oficial` e a `tmb_oficial`. Agora `ler_vendas` lê também a `hotmart_editora_oficial` (`_SQL_EDITORA_PERIODO`, só `produtor_a = PRODUTOR_EDITORA`, tabela de ~6 mil linhas lida inteira) e junta às da principal como plataforma `hotmart`: mesma chave HP…, mesma tabela de valor-base, mesmas regras; transação já presente na principal nunca entra duas vezes. A busca por telefone (`SQL_FONES_HOTMART`), a data da venda para recalcular venda tardia (`SQL_DATA_DA_VENDA_HOTMART`) e o nome da oferta pelo código do preço (`_SQL_NOMES`) olham as duas tabelas. Efeito em nov/26, medido no banco real: 16 vendas com código passam a ter comissão (Black Vitalícia: AT4 6, AT11 5, AT9 4, AT12 1), 5 ficam "sem valor-base" (Mentoria BBSA pela Editora e uma apostila: preço fora da tabela), 96 sem código ficam reivindicáveis; +R$ 977,51 de comissão com as participações. Teste: `tests/test_comercial_vendas_editora.py`.
 
+**Custo por consulta: conexão sem idas e voltas extras (`src/db_engine.py`, 2026-11-26).** Vale para as duas engines, do painel e do ETL.
+- Os dois bancos passam pelo pooler do Supabase em modo transação (porta 6543), a ~0,2 s de ida e volta do PC.
+- Antes, cada uso de conexão fazia 5 idas e voltas (~1 s): pre-ping (`SELECT 1`), `BEGIN`, `SET statement_timeout` no checkout, a consulta e o `ROLLBACK` da devolução.
+- O que mudou:
+  - **Limite de tempo.** Vai como `SET LOCAL statement_timeout = <limite>` colado na primeira consulta de cada transação, na mesma ida e volta: o evento `begin` marca a transação e o `before_cursor_execute` prefixa. `LOCAL` vale só naquela transação, que é o que o modo transação exige, porque cada transação pode cair num backend diferente. Quem sobe o limite com o próprio `SET LOCAL` (aquecimento do debriefing, `ler_vendas`) continua valendo, porque vem depois.
+  - **Teste de vida.** Só roda em conexão parada há mais de 60 s (`_PING_SE_PARADA_S`). A conexão que falha vira `DisconnectionError` e o pool abre outra.
+  - **Ficam sem prefixo:**
+    - conexão em autocommit, porque `REFRESH ... CONCURRENTLY` e `VACUUM` não aceitam outro comando na mesma mensagem;
+    - cursor nomeado e `executemany`, que recebem o `SET LOCAL` numa execução separada;
+    - `raw_connection()`, que não passa pelos eventos de cursor: o script define o próprio limite.
+  - A guarda de escrita das tabelas somente-leitura olha o SQL original, antes do prefixo.
+- Medido do PC:
+  - Consulta simples: ~1,0 s → ~0,6 s. O `BEGIN` separado do psycopg2 é o que sobra.
+  - Página de Inconsistências depois de aprovar: 1,9 → 1,5 s.
+  - Achar uma venda: 1,2 → 0,95 s.
+  - Conferir mês aberto: 1,1 → 0,6 s.
+- Testes: `tests/test_db_engine_conexao.py`.
+
 **Snapshot.** `obter_mes` devolve `comercial_snapshot` e só recalcula se faltar, se tiver `invalidado_em` ou se `gerado_em` for de dia anterior (SP). O refresh do ETL (`/api/etl/refresh`) chama `marcar_desatualizado()`; o warm-up recalcula o mês corrente e **não recalcula mês fechado**. Período livre: só gestor, até 92 dias; `?mes=` de 2026-01 ao mês corrente.
 
 **Guarda de escrita.** `exigir_so_comercial` só deixa passar: INSERT em tabela da allowlist `comercial_*`, os textos exatos registrados (constantes do módulo, comparados após normalizar espaços — UPDATE/upsert/DELETE só assim, nunca por padrão genérico) e as migrações registradas (`ALTER TABLE comercial_snapshot ADD COLUMN IF NOT EXISTS invalidado_em`). Qualquer outro SQL estoura; `hotmart_*`/`tmb_*` continuam só-leitura.

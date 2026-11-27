@@ -7,7 +7,7 @@ name: PES-NOV-26 - Verba diaria da Captacao Meta + Google (00h05)
 
 on:
   # DESLIGADO em 23/11/26: a verba diaria e aplicada pelo scheduler do Easypanel as 00h05
-  # (etl/verba_diaria.py, docs/projetos/PLANO_CRON_VERBA_EASYPANEL.md passo 4). O cron do
+  # (etl/verba_diaria.py, docs/historico/PLANO_CRON_VERBA_EASYPANEL.md passo 4). O cron do
   # GitHub rodava com 6-9h de atraso e reaplicava o plano por cima de ajuste manual da madrugada.
   # Fica so o disparo manual (workflow_dispatch) como reserva.
   # schedule:

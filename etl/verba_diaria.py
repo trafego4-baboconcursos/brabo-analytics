@@ -1,6 +1,6 @@
 """Verba diária das campanhas (Meta + Google), aplicada pelo scheduler às 00h05 (Brasília).
 
-Tira o job do GitHub Actions, que atrasava a verba do dia (docs/projetos/PLANO_CRON_VERBA_EASYPANEL.md).
+Tira o job do GitHub Actions, que atrasava a verba do dia (docs/historico/PLANO_CRON_VERBA_EASYPANEL.md).
 Aplica TODO plano `config/orcamentos/*.json` cujo `aplicar_em` é hoje, com `scripts/ajustar_verba_lista.py`.
 
 Os planos são baixados da `main` do repositório (público) para uma pasta temporária, assim um plano novo vale

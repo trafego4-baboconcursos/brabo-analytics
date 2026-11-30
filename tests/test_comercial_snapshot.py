@@ -242,6 +242,35 @@ def test_warm_comercial_nao_reentra(monkeypatch):
     assert pw._COMERCIAL_EM_CURSO is True
 
 
+def test_ciclo_do_comercial_recalcula_a_cada_intervalo(monkeypatch):
+    """30/11/26: comissão recalculada a cada COMERCIAL_RECALC_MIN, fora do aquecimento geral."""
+    import asyncio
+    import frontend.services.prewarm as pw
+    esperas, rodadas = [], []
+
+    async def sleep(seg):
+        esperas.append(seg)
+        if len(esperas) > 2:
+            raise asyncio.CancelledError
+
+    async def warm(origem="boot"):
+        rodadas.append(origem)
+        if len(rodadas) == 1:
+            raise RuntimeError("banco fora")  # uma rodada que falha não para o ciclo
+    monkeypatch.setattr(pw.asyncio, "sleep", sleep)
+    monkeypatch.setattr(pw, "warm_comercial", warm)
+    monkeypatch.setenv("PRE_WARM_CACHE", "true")
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(pw._periodic_comercial(30))
+    assert esperas == [1800, 1800, 1800]
+    assert rodadas == ["comercial/30min", "comercial/30min"]
+
+
+def test_ciclo_do_comercial_desligado_com_zero():
+    import frontend.services.prewarm as pw
+    assert pw.schedule_periodic_comercial(0) is None
+
+
 def test_ler_guardado_devolve_snapshot_velho_sem_recalcular(calc):
     velho = ResultadoMes(date(2026, 9, 1), [_linha()], [], datetime(2026, 10, 1), desatualizado=True)
     st = FakeStore(velho)

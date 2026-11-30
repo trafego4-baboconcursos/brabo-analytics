@@ -133,7 +133,8 @@ async def pre_warm_cache():
         logger.info("Pre-warming de cache desativado")
         return
 
-    from frontend.services.prewarm import schedule_warm, schedule_periodic_warm  # noqa: PLC0415
+    from frontend.services.prewarm import (  # noqa: PLC0415
+        schedule_periodic_comercial, schedule_periodic_warm, schedule_warm)
 
     # A mesma rotina roda de novo depois de cada rodada do ETL, via
     # POST /api/etl/refresh (ver frontend/services/prewarm.py), e também
@@ -143,6 +144,8 @@ async def pre_warm_cache():
     # outro lado dessa mudança, que separou as fontes por cadência).
     schedule_warm(origem="boot")
     schedule_periodic_warm(int(os.environ.get("PRE_WARM_INTERVAL_MIN", "60") or 0))
+    # comissão do comercial: ciclo próprio, mais curto (venda atrasada da TMB aparece sozinha)
+    schedule_periodic_comercial(int(os.environ.get("COMERCIAL_RECALC_MIN", "30") or 0))
 
 
 @app.on_event("startup")

@@ -406,6 +406,35 @@ async def _periodic_warm(interval_min: int) -> None:
             logger.exception("Re-aquecimento periódico falhou")
 
 
+# Recálculo da comissão em ciclo próprio (Michel, 30/11/26). Venda da Hotmart/TMB entra no banco
+# operacional por fora do ETL e às vezes atrasada (lote TMB de 19–25/11 que chegou em 26/11), e o
+# snapshot do mês só era refeito junto com o aquecimento de todos os lançamentos (a cada
+# PRE_WARM_INTERVAL_MIN, 60 min em produção). Aqui só o comercial (mês corrente + anterior abertos,
+# ~13 s de banco cada), sem esperar o aquecimento pesado. `warm_comercial` já não reentra: se o
+# aquecimento geral estiver recalculando o comercial, esta rodada passa.
+async def _periodic_comercial(interval_min: int) -> None:
+    import os  # noqa: PLC0415
+    while True:
+        await asyncio.sleep(interval_min * 60)
+        if os.environ.get("PRE_WARM_CACHE", "true").lower() != "true":
+            continue
+        try:
+            await warm_comercial(origem=f"comercial/{interval_min}min")
+        except Exception:
+            logger.exception("Recálculo periódico do comercial falhou")
+
+
+def schedule_periodic_comercial(interval_min: int) -> asyncio.Task | None:
+    if interval_min <= 0:
+        logger.info("Recálculo periódico do comercial desativado (COMERCIAL_RECALC_MIN=%s)", interval_min)
+        return None
+    task = asyncio.create_task(_periodic_comercial(interval_min))
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+    logger.info("Recálculo periódico do comercial agendado a cada %d min.", interval_min)
+    return task
+
+
 def schedule_periodic_warm(interval_min: int) -> asyncio.Task | None:
     if interval_min <= 0:
         logger.info("Re-aquecimento periódico desativado (PRE_WARM_INTERVAL_MIN=%s)", interval_min)

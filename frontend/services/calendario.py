@@ -8,6 +8,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from frontend.db_readers.launches import periodos_carrinho
+
 from src.constants import PRODUCT_BY_PREFIX
 
 _PROJ_CLASS = {"INSS": "proj-inss", "TJ-SP": "proj-tj", "Banco do Brasil": "proj-bb"}
@@ -49,11 +51,17 @@ def build_calendario_ctx(launches: list, read_launch_config_fn) -> dict:
 
         cfg = read_launch_config_fn(code) or {}
         stages = []
+        periodos_extras = [dict(p, fecha_anterior=p.get("fecha_anterior") or "") for p in periodos_carrinho(cfg)[1:]]
+        if periodos_extras and not periodos_extras[0]["fecha_anterior"]:
+            periodos_extras[0]["fecha_anterior"] = (_parse_date(periodos_extras[0]["abertura"]) - timedelta(days=1)).isoformat()
         for start_key, end_key, css, label in _STAGE_FIELDS:
             s = _parse_date(cfg.get(start_key))
             e = _parse_date(cfg.get(end_key))
             if not s or not e:
                 continue
+            if css == "car" and periodos_extras:
+                # o fim gravado é o da última reabertura; o 1º carrinho fecha antes
+                e = _parse_date(periodos_extras[0]["fecha_anterior"]) or e
             stages.append({
                 "css": css,
                 "label": label,
@@ -61,6 +69,12 @@ def build_calendario_ctx(launches: list, read_launch_config_fn) -> dict:
                 "end": e,
                 "days": (e - s).days + 1,
             })
+            if css == "car":
+                for p in periodos_extras:
+                    ps, pe = _parse_date(p["abertura"]), _parse_date(p["fechamento"])
+                    if ps and pe:
+                        stages.append({"css": "car", "label": p["rotulo"], "start": ps, "end": pe,
+                                       "days": (pe - ps).days + 1})
         if not stages:
             continue
 
@@ -85,7 +99,7 @@ def build_calendario_ctx(launches: list, read_launch_config_fn) -> dict:
             "proj_class": _PROJ_CLASS.get(product, "proj-inss"),
             "launch_class": _LAUNCH_CLASS.get(prefix, "launch-pi"),
             "stages": stages,
-            "by_css": {st["css"]: st for st in stages},
+            "by_css": {st["css"]: st for st in reversed(stages)},
             "bounds_start": bounds_start,
             "bounds_end": bounds_end,
             "state": state,

@@ -246,6 +246,20 @@ def aviso_sem_etapas(codigo: str) -> str:
             f"sem elas este relatório não acompanha o orçamento dele")
 
 
+def _reaberturas(valor) -> list[dict]:
+    """`launch_config.carrinho_periodos` -> [{fecha_anterior, abertura}] (só o que tem as duas datas)."""
+    if isinstance(valor, str):
+        try:
+            valor = _json.loads(valor)
+        except Exception:
+            return []
+    out = []
+    for p in valor or []:
+        if isinstance(p, dict) and p.get("abertura") and p.get("fecha_anterior"):
+            out.append({"fecha_anterior": str(p["fecha_anterior"])[:10], "abertura": str(p["abertura"])[:10]})
+    return out
+
+
 def _ler_launch_config(codigo: str) -> dict:
     try:
         with get_users_engine().connect() as conn:
@@ -253,7 +267,7 @@ def _ler_launch_config(codigo: str) -> dict:
                 text(
                     "SELECT etapas, meta_ad_account_ids, google_ad_account_ids, carrinho_end_date, "
                     "       pre_quali_start_date, pre_quali_end_date, captacao_start_date, captacao_end_date, "
-                    "       meta_investimento_pre_quali, meta_investimento_captacao "
+                    "       meta_investimento_pre_quali, meta_investimento_captacao, carrinho_periodos "
                     "FROM launch_config WHERE lancamento_codigo = :c"
                 ),
                 {"c": codigo},
@@ -290,6 +304,8 @@ def _ler_launch_config(codigo: str) -> dict:
             "meta_ad_account_ids": row[1] or [],
             "google_ad_account_ids": row[2] or [],
             "carrinho_end_date": str(row[3]) if row[3] else None,
+            # reaberturas: o carrinho fecha em `fecha_anterior` e volta em `abertura`
+            "carrinho_reaberturas": _reaberturas(row[10]),
         }
     except Exception as exc:
         logger.exception("Falha ao ler launch_config de %s", codigo)
@@ -582,6 +598,12 @@ def _processar_lancamento(codigo: str, cfg: dict, hoje: date, state: dict) -> tu
                 )
             state_launch[nome] = "paused"
             # se já estava pausada, não repete no relatório
+
+    # Fechamento INTERMEDIÁRIO (carrinho que reabre depois): só um aviso; o resumo completo sai no último fechamento
+    for r in cfg.get("carrinho_reaberturas") or []:
+        if r["fecha_anterior"] == hoje.isoformat():
+            linhas.append(f"\n  *🛒 O carrinho fecha hoje e reabre em {r['abertura'][8:10]}/{r['abertura'][5:7]}* "
+                          f"— o resumo completo sai no fechamento final")
 
     # Fechamento do carrinho: resumo de TODAS as etapas, ativas ou não
     if cfg.get("carrinho_end_date") == hoje.isoformat():

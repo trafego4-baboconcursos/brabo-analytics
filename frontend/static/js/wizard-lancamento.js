@@ -122,6 +122,10 @@
     setVal("lc_carrinho_start_date",  cfg.carrinho_start_date || "");
     setVal("lc_carrinho_end_date",    cfg.carrinho_end_date   || "");
     setVal("lc_abertura_oficial_carrinho", cfg.abertura_oficial_carrinho || "");
+    lcReabRender(cfg.carrinho_periodos || []);
+    window._lcTinhaReab = (cfg.carrinho_periodos || []).length > 0;
+    window._lcTinhaEditora = (cfg.hotmart_editora_nomes || []).length > 0;
+    setVal("lc_hotmart_editora_nomes", (cfg.hotmart_editora_nomes || []).join(", "));
     setVal("lc_depoimento_start_date", cfg.depoimento_start_date || "");
     setVal("lc_depoimento_end_date",   cfg.depoimento_end_date   || "");
     setVal("lc_aulas_start_date",      cfg.aulas_start_date      || "");
@@ -607,7 +611,48 @@
     });
   }
 
-  function lcCollectEtapasFromContainer(containerId) {
+  // ── Reabertura do carrinho: lista de períodos extras ────────────────────────────
+function lcReabRow(p) {
+  p = p || {};
+  var row = document.createElement("div");
+  row.className = "lc-date-row lc-reab-row";
+  row.innerHTML =
+    '<div class="lc-field"><span class="lc-label">Fechou em</span><input type="date" class="lc-reab-fecha-ant"></div>' +
+    '<div class="lc-field"><span class="lc-label">Reabre em</span><input type="date" class="lc-reab-abertura"></div>' +
+    '<div class="lc-field"><span class="lc-label">Hora</span><input type="time" class="lc-reab-hora"></div>' +
+    '<div class="lc-field"><span class="lc-label">Fecha em</span><input type="date" class="lc-reab-fechamento"></div>' +
+    '<button type="button" class="lc-reab-del" title="Remover"><i class="ti ti-trash"></i></button>';
+  row.querySelector(".lc-reab-fecha-ant").value  = p.fecha_anterior || "";
+  row.querySelector(".lc-reab-abertura").value   = p.abertura || "";
+  row.querySelector(".lc-reab-hora").value       = p.hora || "";
+  row.querySelector(".lc-reab-fechamento").value = p.fechamento || "";
+  row.querySelector(".lc-reab-del").addEventListener("click", function(){ row.remove(); });
+  return row;
+}
+function lcReabRender(periodos) {
+  var box = document.getElementById("lc-reab-list");
+  if (!box) return;
+  box.innerHTML = "";
+  (periodos || []).forEach(function(p){ box.appendChild(lcReabRow(p)); });
+  var add = document.getElementById("lc-reab-add");
+  if (add && !add.dataset.bound) {
+    add.dataset.bound = "1";
+    add.addEventListener("click", function(){ box.appendChild(lcReabRow({})); });
+  }
+}
+function lcReabCollect() {
+  return Array.from(document.querySelectorAll("#lc-reab-list .lc-reab-row")).map(function(r){
+    return {
+      abertura:       r.querySelector(".lc-reab-abertura").value,
+      hora:           r.querySelector(".lc-reab-hora").value || null,
+      fechamento:     r.querySelector(".lc-reab-fechamento").value,
+      fecha_anterior: r.querySelector(".lc-reab-fecha-ant").value || null,
+      rotulo:         "Reabertura",
+    };
+  }).filter(function(p){ return p.abertura && p.fechamento; });
+}
+
+function lcCollectEtapasFromContainer(containerId) {
     return Array.from(document.querySelectorAll("#" + containerId + " > .lc-section")).map(function(block){
       var key = block.dataset.etapaKey;
       var nome = block.dataset.etapaNome;
@@ -724,6 +769,12 @@
       }).filter(function(a){ return a.id; }),
       etapas: lcCollectEtapas(),
     };
+    // Reabertura e produtos da Editora só vão no payload quando têm conteúdo (ou tinham, para poder limpar):
+    // um salvamento comum não depende da coluna nova existir no banco.
+    var reab = lcReabCollect();
+    if (reab.length || window._lcTinhaReab) payload.carrinho_periodos = reab;
+    var nomesEd = v("lc_hotmart_editora_nomes").split(",").map(function(x){ return x.trim(); }).filter(Boolean);
+    if (nomesEd.length || window._lcTinhaEditora) payload.hotmart_editora_nomes = nomesEd;
 
     fetch("/api/launch-config/" + encodeURIComponent(_code), {
       method: "POST",

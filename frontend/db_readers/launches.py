@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import time
 import json as _json
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
@@ -145,6 +145,8 @@ def read_launch_config(launch_code: str) -> dict:
             d["etapas"] = _j.loads(d["etapas"])
         except Exception:
             d["etapas"] = []
+    d["carrinho_periodos"] = _lista_json(d.get("carrinho_periodos"))
+    d["hotmart_editora_nomes"] = [n for n in _lista_json(d.get("hotmart_editora_nomes")) if isinstance(n, str) and n.strip()]
     if d.get("bonus_oferta") is None:
         d["bonus_oferta"] = []
     elif isinstance(d["bonus_oferta"], str):
@@ -154,6 +156,56 @@ def read_launch_config(launch_code: str) -> dict:
         except Exception:
             d["bonus_oferta"] = []
     return d
+
+
+def _lista_json(val) -> list:
+    """Coluna JSONB que pode chegar como lista, texto JSON ou None."""
+    if val is None:
+        return []
+    if isinstance(val, str):
+        try:
+            val = _json.loads(val)
+        except Exception:
+            return []
+    return val if isinstance(val, list) else []
+
+
+def periodos_carrinho(cfg: dict) -> list[dict]:
+    """Períodos em que o carrinho esteve (ou está) aberto, em ordem.
+
+    O primeiro vem das colunas de sempre (`abertura_oficial_carrinho`, ou `carrinho_start_date` quando não há
+    abertura oficial, até `carrinho_end_date`); os seguintes — reaberturas — vêm de `carrinho_periodos`
+    (`[{"abertura", "hora", "fechamento", "rotulo", "fecha_anterior"}]`, datas "YYYY-MM-DD").
+    O primeiro período fecha onde estava `carrinho_end_date` ANTES da reabertura; como `carrinho_end_date` passa a
+    valer o fechamento do ÚLTIMO período (janela contínua das vendas), o fechamento do primeiro é o dia anterior à
+    menor abertura extra quando ele for posterior a ela. Devolve [] sem datas de carrinho."""
+    extras = []
+    for p in _lista_json(cfg.get("carrinho_periodos")):
+        if isinstance(p, dict) and p.get("abertura") and p.get("fechamento"):
+            extras.append({"abertura": str(p["abertura"])[:10], "hora": p.get("hora") or None,
+                           "fechamento": str(p["fechamento"])[:10], "rotulo": p.get("rotulo") or "Reabertura",
+                           "fecha_anterior": p.get("fecha_anterior") or None})
+    extras.sort(key=lambda x: x["abertura"])
+    ini = cfg.get("abertura_oficial_carrinho") or cfg.get("carrinho_start_date")
+    fim = cfg.get("carrinho_end_date")
+    primeiro = []
+    if ini and fim:
+        ini, fim = str(ini)[:10], str(fim)[:10]
+        if extras and fim >= extras[0]["abertura"]:
+            # carrinho_end_date já é o fim da última reabertura: o 1º período fecha em `fecha_anterior` (gravado
+            # na reabertura) ou, sem ele, na véspera da reabertura.
+            fa = extras[0].get("fecha_anterior")
+            fim = str(fa)[:10] if fa else (date.fromisoformat(extras[0]["abertura"]) - timedelta(days=1)).isoformat()
+        primeiro = [{"abertura": ini, "hora": cfg.get("abertura_oficial_hora") or None, "fechamento": fim,
+                     "rotulo": "Carrinho aberto"}]
+    return primeiro + extras
+
+
+def carrinho_aberto_em(cfg: dict, dia) -> bool:
+    """True se `dia` (date ou 'YYYY-MM-DD') cai dentro de ALGUM período de carrinho — o intervalo entre o
+    fechamento e a reabertura conta como fechado (mesmo que as vendas dele contem para o lançamento)."""
+    d = str(dia)[:10]
+    return any(p["abertura"] <= d <= p["fechamento"] for p in periodos_carrinho(cfg))
 
 
 class ConfigInvalida(ValueError):
@@ -242,6 +294,8 @@ _CONFIG_COLUNAS = {
     "oferta_parcela_cartao":       _cfg_decimal,
     "oferta_parcela_boleto":       _cfg_decimal,
     "bonus_oferta":                _cfg_bonus,
+    "carrinho_periodos":           _cfg_jsonb,
+    "hotmart_editora_nomes":       _cfg_jsonb,
 }
 
 
@@ -268,6 +322,16 @@ def save_launch_config(launch_code: str, config: dict) -> None:
             invalidos.append(f"{coluna}: {e}")
     if invalidos:
         raise ConfigInvalida("; ".join(invalidos))
+
+    # Janela contínua das vendas: com reabertura, o fim do carrinho é o fechamento do ÚLTIMO período.
+    fechamentos = [str(p["fechamento"])[:10] for p in _lista_json(config.get("carrinho_periodos"))
+                   if isinstance(p, dict) and p.get("fechamento")]
+    if fechamentos:
+        atual = str(config.get("carrinho_end_date") or "")[:10]
+        ultimo = max(fechamentos)
+        if ultimo > atual:
+            params["carrinho_end_date"] = ultimo
+            config = dict(config, carrinho_end_date=ultimo)
 
     colunas = [c for c in params if c != "lancamento_codigo"]
     campos  = "".join(f", {c}" for c in colunas)
@@ -321,6 +385,8 @@ def sync_launch_dates(code: str, config: dict) -> None:
         "aulas_end_date", "carrinho_end_date",
     )
     dates = [d for k in date_keys if (d := config.get(k))]
+    dates += [str(p["fechamento"])[:10] for p in _lista_json(config.get("carrinho_periodos"))
+              if isinstance(p, dict) and p.get("fechamento")]
     if not dates:
         return
     try:

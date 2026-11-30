@@ -340,6 +340,34 @@ def rodar_chat_ao_vivo() -> None:
             enviar_alerta_webhook("Captura do chat da aula ao vivo falhou", erro)
 
 
+_ALERTAS_FRESCOR: dict[str, float] = {}
+
+
+def rodar_frescor_hotmart() -> None:
+    """Vigia a carga da Hotmart (conta Aprovasim e conta Brabo Editora): alerta se a última venda ficou velha
+    demais — 3 h com carrinho aberto, 25 h fora dele (etl/monitor_frescor_hotmart.py). 1 alerta a cada 3 h por
+    tabela. Import tardio: um erro no módulo não derruba o scheduler no boot."""
+    import time as _time
+    try:
+        from monitor_frescor_hotmart import checar
+        linhas = checar()
+    except Exception as exc:
+        logger.warning("Frescor da Hotmart: não consegui checar — %s", exc)
+        return
+    for r in linhas:
+        if not r["atrasada"]:
+            continue
+        chave = r["tabela"]
+        if _time.time() - _ALERTAS_FRESCOR.get(chave, 0.0) < 3 * 3600:
+            continue
+        _ALERTAS_FRESCOR[chave] = _time.time()
+        quando = "nenhuma venda encontrada" if r["horas"] is None else f"última venda há {r['horas']} h ({r['ultima_venda']})"
+        enviar_alerta_webhook(
+            f"Carga da Hotmart parada — conta {r['conta']}",
+            f"{r['tabela']}: {quando}; vendas nas últimas 24 h: {r['vendas_24h']}; "
+            f"carrinho {'aberto' if r['carrinho_aberto'] else 'fechado'}. A carga é externa (webhook do Mateus).")
+
+
 def _on_job_event(event) -> None:
     """Callback do APScheduler para erros e jobs perdidos (misfire)."""
     if event.code == EVENT_JOB_MISSED:
@@ -506,6 +534,17 @@ def main() -> None:
         misfire_grace_time=30,
         id="youtube_chat_ao_vivo",
         name="Chat das aulas ao vivo (1 min)",
+    )
+
+    # Frescor da carga da Hotmart (conta Aprovasim e Brabo Editora), de 30 em 30 min.
+    scheduler.add_job(
+        rodar_frescor_hotmart,
+        trigger="cron",
+        minute="10,40",
+        coalesce=True,
+        misfire_grace_time=300,
+        id="frescor_hotmart",
+        name="Frescor da carga da Hotmart (30 min)",
     )
 
     # Alerta de orçamento (planejado x real), 3x/dia — minute=15 propositalmente

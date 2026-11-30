@@ -211,6 +211,33 @@ def linha_para_abertura(row: dict, por_projeto: dict) -> dict | None:
     }
 
 
+def _reaberturas_como_aberturas(base: dict, periodos) -> list[dict]:
+    """Cada reabertura do carrinho é uma nova abertura a monitorar (mesmos produtos e projeto). O 1º período passa a
+    fechar em `fecha_anterior` (ou na véspera da reabertura) em vez de no fim da última janela."""
+    if isinstance(periodos, str):
+        try:
+            periodos = __import__("json").loads(periodos)
+        except Exception:
+            return []
+    extras = []
+    for p in periodos or []:
+        try:
+            ab = date.fromisoformat(str(p["abertura"])[:10])
+            fe = date.fromisoformat(str(p["fechamento"])[:10])
+        except (KeyError, TypeError, ValueError):
+            continue
+        extras.append((ab, fe, p))
+    extras.sort(key=lambda x: x[0])
+    if not extras:
+        return []
+    fa = extras[0][2].get("fecha_anterior")
+    try:
+        base["fim"] = date.fromisoformat(str(fa)[:10]) if fa else extras[0][0] - timedelta(days=1)
+    except ValueError:
+        base["fim"] = extras[0][0] - timedelta(days=1)
+    return [dict(base, dia=ab, fim=fe, hora=p.get("hora") or None) for ab, fe, p in extras]
+
+
 # ── Leitura: launch_config ─────────────────────────────────────────────────────
 
 _ABERTURAS: dict = {"em": 0.0, "lista": []}
@@ -227,9 +254,15 @@ def aberturas() -> list[dict]:
     with _get_users_engine().connect() as conn:
         rows = conn.execute(text(
             "SELECT lancamento_codigo, abertura_oficial_carrinho, carrinho_start_date, carrinho_end_date, "
-            "abertura_oficial_hora, hotmart_produto_ids FROM launch_config"
+            "abertura_oficial_hora, hotmart_produto_ids, carrinho_periodos FROM launch_config"
         )).mappings().all()
-    lista = [a for a in (linha_para_abertura(dict(r), por_projeto) for r in rows) if a]
+    lista = []
+    for r in rows:
+        base = linha_para_abertura(dict(r), por_projeto)
+        if not base:
+            continue
+        lista.append(base)
+        lista.extend(_reaberturas_como_aberturas(base, dict(r).get("carrinho_periodos")))
     lista.sort(key=lambda a: (a["dia"], a["codigo"]))
     _ABERTURAS.update(em=time.monotonic(), lista=lista)
     return lista

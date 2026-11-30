@@ -89,6 +89,18 @@ HOTMART_EDITORA_IDS_PERPETUO_POR_VERTICAL: dict[str, list[str]] = {
 }
 
 
+def editora_padroes(cfg: dict | None) -> list[str]:
+    """Padrões ILIKE (campo `produto`) dos produtos da conta Brabo Editora que pertencem ao lançamento — vêm de
+    `launch_config.hotmart_editora_nomes` (ex.: ["black vital"] na BV-26). Sem `%` no padrão, envolve com `%...%`.
+    Lista vazia = o lançamento não usa a conta Editora (comportamento de sempre)."""
+    out: list[str] = []
+    for n in (cfg or {}).get("hotmart_editora_nomes") or []:
+        n = str(n).strip()
+        if n:
+            out.append(n if "%" in n else f"%{n}%")
+    return out
+
+
 def _hm_data_sql(col: str) -> str:
     """Fragmento SQL que extrai a data (fuso America/Sao_Paulo) de uma coluna
     de data da Hotmart — aceita os 3 formatos que a tabela mistura (DD/MM/YYYY,

@@ -43,6 +43,16 @@ def carrinho_aberto(launch_code: str) -> bool:
 
     cfg = _launch_cfg(launch_code) or {}
     ini, fim = _safe_date(cfg.get("carrinho_start_date")), _safe_date(cfg.get("carrinho_end_date"))
+    if cfg.get("carrinho_periodos"):
+        # Com reabertura, `carrinho_end_date` é o fim da ÚLTIMA janela: o intervalo entre fechamento e reabertura
+        # está com o carrinho fechado (as vendas dele contam para o lançamento, mas não há carrinho vendendo).
+        from frontend.db_readers.launches import periodos_carrinho  # noqa: PLC0415
+
+        periodos = periodos_carrinho(cfg)
+        hoje = date.today().isoformat()
+        if ini and periodos and ini.isoformat() <= hoje <= periodos[0]["fechamento"]:
+            return True
+        return any(p["abertura"] <= hoje <= p["fechamento"] for p in periodos[1:])
     return bool(ini and fim and ini <= date.today() <= fim)
 
 

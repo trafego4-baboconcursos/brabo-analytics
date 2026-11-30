@@ -27,7 +27,9 @@ from frontend.db_readers._vendas_comum import (  # noqa: F401 — reexport
     _bucket_metodo_pagamento,
     _canal_venda,
     HOTMART_IDS_PERPETUO,
+    PRODUTOR_EDITORA,
     _hm_data_sql,
+    editora_padroes,
     _hm_metodo_label,
     _hm_parse_date,
     _norm_uf,
@@ -192,9 +194,48 @@ def _read_vendas_uncached(code: str, start_date=None, end_date=None) -> VendasSu
             sql += f" AND lancamento_id = ANY(ARRAY[{ids_literal}]::int[])"
         return pd.read_sql(text(sql), ops_engine, params=params)
 
+    def _query_hotmart_editora(padroes: list[str]) -> pd.DataFrame:
+        # Conta Brabo Editora: venda do lançamento achada pelo NOME do produto (os IDs mudam a cada oferta nova).
+        # Só `produtor_a = PRODUTOR_EDITORA`: a tabela também traz linhas da Aprovasim, que já estão na principal.
+        sql = (
+            r"""
+            SELECT codigo_da_transacao, email_do_a_comprador_a, metodo_de_pagamento, taxa_de_processamento,
+                   codigo_do_produto, codigo_do_preco,
+                   tipo_de_cobranca, quantidade_de_cobrancas, quantidade_total_de_parcelas,
+                   faturamento_liquido, valor_de_compra_sem_impostos, valor_de_compra_com_impostos,
+                   telefone, comprador_a, estado_provincia, codigo_sck
+            FROM hotmart_editora_clean_oficial
+            WHERE status_da_transacao = ANY(:status)
+              AND produtor_a = :produtor
+              AND produto ILIKE ANY(:padroes)
+              AND COALESCE(
+                """ + _hm_data_sql("data_da_transacao") + """,
+                """ + _hm_data_sql("confirmacao_do_pagamento") + r"""
+              ) BETWEEN :start AND :end
+              AND (email_do_a_comprador_a IS NULL OR (
+                  email_do_a_comprador_a NOT ILIKE '%+teste%'
+                  AND email_do_a_comprador_a NOT ILIKE '%@aprovasim.com'
+              ))
+        """
+        )
+        params = {"status": list(_HOTMART_STATUS_APROVADO), "produtor": PRODUTOR_EDITORA, "padroes": padroes,
+                  "start": launch_start, "end": launch_end}
+        return pd.read_sql(text(sql), ops_engine, params=params)
+
     hm_df = _query_hotmart(bool(hotmart_ids))
     if hm_df.empty and not hotmart_ids:
         hm_df = _query_hotmart(False)
+    padroes_editora = editora_padroes(cfg)
+    if padroes_editora:
+        try:
+            ed_df = _query_hotmart_editora(padroes_editora)
+        except Exception:
+            logger.exception("read_vendas: falha ao ler a conta Editora code=%s", code)
+            ed_df = pd.DataFrame()
+        if not ed_df.empty:
+            hm_df = pd.concat([hm_df, ed_df], ignore_index=True) if not hm_df.empty else ed_df
+            hm_df = hm_df.drop_duplicates(subset="codigo_da_transacao", keep="first")
+        logger.info("read_vendas: editora code=%s rows=%s", code, len(ed_df))
     logger.info("read_vendas: hotmart code=%s rows=%s", code, len(hm_df))
 
     tmb_df = _query_tmb(bool(tmb_ids))
@@ -648,6 +689,33 @@ def read_dia1_sales(launch: Any) -> dict:
             raw["ts"] = raw["ts"].dt.tz_localize(None)
         hm_df = raw[(raw["ts"] >= day_start) & (raw["ts"] <= day_end)].copy()
 
+    padroes_editora = editora_padroes(cfg)
+    if padroes_editora:
+        try:
+            ed_sql = (
+                "SELECT ts, codigo_do_produto, codigo_do_preco, faturamento_liquido, valor_de_compra_sem_impostos, "
+                "valor_de_compra_com_impostos, tipo_de_cobranca, venda_feita_como, quantidade_de_cobrancas, "
+                "quantidade_total_de_parcelas FROM (SELECT COALESCE(" + _hm_ts_sql("data_da_transacao") + ", "
+                + _hm_ts_sql("confirmacao_do_pagamento") + r""") AS ts, codigo_do_produto, codigo_do_preco,
+                faturamento_liquido, valor_de_compra_sem_impostos, valor_de_compra_com_impostos,
+                tipo_de_cobranca, venda_feita_como, quantidade_de_cobrancas, quantidade_total_de_parcelas
+                FROM hotmart_editora_clean_oficial
+                WHERE status_da_transacao = ANY(:status) AND produtor_a = :produtor AND produto ILIKE ANY(:padroes)
+                  AND (email_do_a_comprador_a IS NULL OR (
+                      email_do_a_comprador_a NOT ILIKE '%+teste%' AND email_do_a_comprador_a NOT ILIKE '%@aprovasim.com'))
+                ) t WHERE t.ts IS NOT NULL AND t.ts BETWEEN :day_start AND :day_end"""
+            )
+            ed = pd.read_sql(text(ed_sql), ops_engine, params={
+                "status": list(_HOTMART_STATUS_APROVADO), "produtor": PRODUTOR_EDITORA, "padroes": padroes_editora,
+                "day_start": day_start, "day_end": day_end})
+            if not ed.empty:
+                ed["ts"] = pd.to_datetime(ed["ts"])
+                if ed["ts"].dt.tz is not None:
+                    ed["ts"] = ed["ts"].dt.tz_localize(None)
+                hm_df = pd.concat([hm_df, ed], ignore_index=True) if not hm_df.empty else ed
+        except Exception:
+            logger.exception("read_dia1_sales: falha ao ler a conta Editora code=%s", code)
+
     def _query_tmb(usar_ids: bool) -> pd.DataFrame:
         if usar_ids:
             ids_literal = ", ".join(str(int(i)) for i in tmb_ids)
@@ -852,6 +920,26 @@ def read_vendas_carrinho(launch_folder_or_code: Any, ate=None) -> dict | None:
         params["perp_ids"] = HOTMART_IDS_PERPETUO
     sql += ") t WHERE t.ts BETWEEN :ini AND :fim"
     df = pd.read_sql(text(sql), _get_users_engine(), params=params)
+    padroes_editora = editora_padroes(cfg)
+    if padroes_editora:
+        try:
+            ed_sql = (
+                "SELECT * FROM (SELECT " + ts_expr + r""" AS ts, email_do_a_comprador_a, codigo_do_produto, codigo_do_preco,
+                tipo_de_cobranca, quantidade_de_cobrancas, quantidade_total_de_parcelas,
+                faturamento_liquido, valor_de_compra_sem_impostos
+                FROM hotmart_editora_clean_oficial
+                WHERE status_da_transacao = ANY(:status) AND produtor_a = :produtor AND produto ILIKE ANY(:padroes)
+                  AND (email_do_a_comprador_a IS NULL OR (
+                      email_do_a_comprador_a NOT ILIKE '%+teste%' AND email_do_a_comprador_a NOT ILIKE '%@aprovasim.com'))
+                ) t WHERE t.ts BETWEEN :ini AND :fim"""
+            )
+            ed = pd.read_sql(text(ed_sql), _get_users_engine(), params={
+                "status": list(_HOTMART_STATUS_APROVADO), "produtor": PRODUTOR_EDITORA, "padroes": padroes_editora,
+                "ini": ini, "fim": fim})
+            if not ed.empty:
+                df = pd.concat([df, ed], ignore_index=True) if not df.empty else ed
+        except Exception:
+            logger.exception("read_vendas_carrinho: falha ao ler a conta Editora code=%s", code)
 
     def _num(v):
         try:

@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 from src.constants import TMB_FATOR_LIQUIDO
+from frontend.db_readers._vendas_comum import PRODUTOR_EDITORA
 
 from logger import get_logger
 from frontend.db import _get_users_engine
@@ -706,9 +707,41 @@ _SQL_HOTMART_PERIODO = _SQL_HOTMART_PERIODO.replace("{OUTROS}", PREDICADO_OUTROS
 _SQL_HOTMART_EXTRA = ("SELECT " + _COLS_HM + " FROM hotmart_oficial h "
                       "LEFT JOIN hotmart_estado_transacao e ON e.codigo_da_transacao = h.codigo_da_transacao "
                       "WHERE h.codigo_da_transacao = ANY(:extra)")
+# Conta Hotmart Brabo Editora (30/11/26, Rafael: venda HP3169195746 não aparecia para reivindicar). Desde
+# 19/11/26 a Editora também vende Black Vitalícia, Mentoria Vitalícia BBSA e apostilas pelo comercial
+# (nome do preço com "COM. LEAD - AT9" etc.). Vive em `hotmart_editora_oficial`, mesmo formato da
+# principal, sem nenhuma transação repetida nela; só vale o produtor Brabo Editora (a tabela já trouxe
+# linhas da Aprovasim, que estão na principal). Entra como plataforma "hotmart": mesma chave HP…,
+# mesma tabela de valor-base e as mesmas regras. Tabela pequena (~6 mil linhas): lida inteira, sem
+# pré-filtro de índice.
+_SQL_EDITORA_PERIODO = r"""
+    SELECT """ + _COLS_HM + r"""
+    FROM (
+        SELECT *, CASE WHEN NULLIF(data_da_transacao,'') ~ '^\d{2}/\d{2}/\d{4}'
+                           THEN substr(data_da_transacao,7,4)||substr(data_da_transacao,4,2)||substr(data_da_transacao,1,2)
+                       WHEN NULLIF(data_da_transacao,'') ~ '^\d{10,13}$'
+                           THEN to_char(to_timestamp(CASE WHEN length(data_da_transacao) = 13
+                                                          THEN data_da_transacao::bigint / 1000
+                                                          ELSE data_da_transacao::bigint END)
+                                        AT TIME ZONE 'America/Sao_Paulo', 'YYYYMMDD')
+                       WHEN data_da_transacao ~ '^\d{4}-\d{2}-\d{2}'
+                           THEN replace(substr(data_da_transacao,1,10),'-','')
+                       ELSE NULL END AS _data_aprox
+        FROM hotmart_editora_oficial WHERE produtor_a = :produtor_editora
+    ) h
+    LEFT JOIN hotmart_estado_transacao e ON e.codigo_da_transacao = h.codigo_da_transacao
+    WHERE h.codigo_da_transacao = ANY(:extra)
+       OR h._data_aprox BETWEEN :d_ini AND :d_fim
+       OR (h._data_aprox IS NULL AND NULLIF(TRIM(h.data_da_transacao), '') IS NOT NULL)
+"""
 _SQL_NOMES = """
-    SELECT codigo_do_preco, nome_deste_preco, count(*) FROM hotmart_oficial
-    WHERE codigo_do_preco = ANY(:codigos) AND nome_deste_preco IS NOT NULL AND nome_deste_preco <> ''
+    SELECT codigo_do_preco, nome_deste_preco, count(*) FROM (
+        SELECT codigo_do_preco, nome_deste_preco FROM hotmart_oficial WHERE codigo_do_preco = ANY(:codigos)
+        UNION ALL
+        SELECT codigo_do_preco, nome_deste_preco FROM hotmart_editora_oficial
+        WHERE codigo_do_preco = ANY(:codigos) AND produtor_a = :produtor_editora
+    ) n
+    WHERE nome_deste_preco IS NOT NULL AND nome_deste_preco <> ''
     GROUP BY 1, 2
 """
 _SQL_TMB = r"""
@@ -759,11 +792,17 @@ def ler_vendas(inicio: date, fim: date, transacoes_extra: frozenset[str] = froze
             hm += [dict(zip(_CHAVES_HM, r))
                    for r in conn.execute(text(_SQL_HOTMART_EXTRA), {"extra": extra}).fetchall()
                    if r[0] not in ja]
+        ja = {l["codigo_da_transacao"] for l in hm}  # nunca a mesma transação nas duas contas
+        hm += [dict(zip(_CHAVES_HM, r))
+               for r in conn.execute(text(_SQL_EDITORA_PERIODO),
+                                     {**params, "produtor_editora": PRODUTOR_EDITORA}).fetchall()
+               if r[0] not in ja]
         sem_nome = sorted({l["codigo_do_preco"] for l in hm
                            if not l["nome_deste_preco"] and l["codigo_do_preco"]})
         if sem_nome:
             freq: dict[str, Counter] = {}
-            for cod, nome, n in conn.execute(text(_SQL_NOMES), {"codigos": sem_nome}).fetchall():
+            for cod, nome, n in conn.execute(text(_SQL_NOMES), {"codigos": sem_nome,
+                                                                "produtor_editora": PRODUTOR_EDITORA}).fetchall():
                 freq.setdefault(cod, Counter())[nome] += n
             nomes = {c: ct.most_common(1)[0][0] for c, ct in freq.items()}
             for l in hm:
@@ -1109,6 +1148,8 @@ def ler_fila(*, vendedor_codigo: str | None = None, gestor: bool = False) -> dic
 
 
 SQL_FONES_HOTMART = ("SELECT codigo_da_transacao, telefone FROM hotmart_oficial "
+                     "WHERE codigo_da_transacao = ANY(:t) "
+                     "UNION ALL SELECT codigo_da_transacao, telefone FROM hotmart_editora_oficial "
                      "WHERE codigo_da_transacao = ANY(:t)")
 SQL_FONES_TMB = "SELECT pedido, telefone FROM tmb_oficial WHERE pedido = ANY(:t)"
 
@@ -1654,6 +1695,8 @@ def ler_linhas_das_transacoes(meses: list[date], transacoes) -> dict[date, list]
 
 
 SQL_DATA_DA_VENDA_HOTMART = ("SELECT data_da_transacao FROM hotmart_oficial "
+                             "WHERE codigo_da_transacao = :t AND data_da_transacao IS NOT NULL "
+                             "UNION ALL SELECT data_da_transacao FROM hotmart_editora_oficial "
                              "WHERE codigo_da_transacao = :t AND data_da_transacao IS NOT NULL LIMIT 1")
 SQL_DATA_DA_VENDA_TMB = ("SELECT data_efetivado FROM tmb_oficial "
                          "WHERE pedido = :t AND data_efetivado IS NOT NULL LIMIT 1")

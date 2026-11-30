@@ -48,13 +48,26 @@ def modalidade_hotmart(tipo_de_cobranca: str | None, metodo_de_pagamento: str | 
     return "cartao_pix"
 
 
-def categoria_tmb(utm_campaign: str | None, oferta: str | None) -> str | None:
-    """LEAD / CROSS SELL / UP SELL, procurando em utm_campaign e depois em oferta."""
+# Nome do produto TMB traz a categoria no sufixo ("Mentoria Vitalícia - INSS - Lead17990",
+# "…Crossell8995", "…UpSell8909"); sem sufixo, "Ancoragem" ou "Downsell" ficam sem categoria.
+# Só é lido quando campanha e oferta não dizem nada — na maioria dos pedidos as duas vêm
+# "Organico"/vazias (30/11/26: 37 vendas com código ficavam "sem valor-base" por isso).
+_CATEGORIA_NO_PRODUTO = ((re.compile(r"\bLEAD"), "LEAD"), (re.compile(r"\bCROSS"), "CROSS SELL"),
+                         (re.compile(r"\bUP\s*-?\s*SELL"), "UP SELL"))
+
+
+def categoria_tmb(utm_campaign: str | None, oferta: str | None, produto: str | None = None) -> str | None:
+    """LEAD / CROSS SELL / UP SELL, procurando em utm_campaign, depois em oferta e, por último,
+    no nome do produto (padrão estrito, ver `_CATEGORIA_NO_PRODUTO`)."""
     for texto in (utm_campaign, oferta):
         t = _norm(texto)
         for chave, categoria in (("LEAD", "LEAD"), ("CROSS", "CROSS SELL"), ("UP", "UP SELL")):
             if chave in t:
                 return categoria
+    t = _norm(produto)
+    for padrao, categoria in _CATEGORIA_NO_PRODUTO:
+        if padrao.search(t):
+            return categoria
     return None
 
 

@@ -644,7 +644,7 @@ def normalizar_tmb(linhas: list[dict]) -> list[Venda]:
             produto_id="" if lanc is None else str(lanc), produto=l.get("produto") or "",
             oferta=l.get("oferta") or "", codigo_at=None if conflito else (a or b),
             conflito_codigo=conflito, modalidade="parcelado",
-            categoria=categoria_tmb(l.get("utm_campaign"), l.get("oferta")),
+            categoria=categoria_tmb(l.get("utm_campaign"), l.get("oferta"), l.get("produto")),
             valor_cobrado=valor, pago=pago, cancelada_em=cancelada))
     if ignoradas:
         logger.warning("normalizar_tmb: %d pedidos sem ticket/data legível ignorados", ignoradas)

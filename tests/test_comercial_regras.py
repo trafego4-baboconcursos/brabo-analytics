@@ -37,6 +37,20 @@ def test_categoria_tmb():
     assert categoria_tmb(None, None) is None
 
 
+def test_categoria_tmb_pelo_nome_do_produto():
+    """30/11/26: campanha "Organico" e oferta vazia — a categoria vem do sufixo do produto."""
+    assert categoria_tmb("Organico", None, "Mentoria Vitalícia - INSS - Lead17990") == "LEAD"
+    assert categoria_tmb("Organico", "", "Mentoria Vitalícia - TJSP - Crossell8995") == "CROSS SELL"
+    assert categoria_tmb(None, None, "Mentoria Vitalícia - TJSP - UpSell8909") == "UP SELL"
+    assert categoria_tmb(None, None, "Mentoria Vitalícia - Banco do Brasil - Lead") == "LEAD"
+    for sem in ("Mentoria Vitalícia - INSS", "Mentoria Vitalícia - TJSP - Ancoragem24990",
+                "Método Ativo 5x - Downsell", "Black Vitalícia 2025 - Lote Promocional", "Mentoria BB 360",
+                "Petrobrás360", "Grupo Supera"):
+        assert categoria_tmb("Organico", None, sem) is None, sem
+    # campanha e oferta continuam valendo antes do produto
+    assert categoria_tmb("MENTORIABBCROSS", None, "Mentoria Vitalícia - BBSA - Lead17990") == "CROSS SELL"
+
+
 def test_projeto_do_produto():
     assert projeto_do_produto("Black Vitalícia 2026 - INSS") == "BLACK"
     assert projeto_do_produto("Mentoria INSS") == "INSS"

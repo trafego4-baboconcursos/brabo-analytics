@@ -406,19 +406,49 @@ async def _periodic_warm(interval_min: int) -> None:
             logger.exception("Re-aquecimento periódico falhou")
 
 
-# Recálculo da comissão em ciclo próprio (Michel, 30/11/26). Venda da Hotmart/TMB entra no banco
-# operacional por fora do ETL e às vezes atrasada (lote TMB de 19–25/11 que chegou em 26/11), e o
-# snapshot do mês só era refeito junto com o aquecimento de todos os lançamentos (a cada
-# PRE_WARM_INTERVAL_MIN, 60 min em produção). Aqui só o comercial (mês corrente + anterior abertos,
-# ~13 s de banco cada), sem esperar o aquecimento pesado. `warm_comercial` já não reentra: se o
-# aquecimento geral estiver recalculando o comercial, esta rodada passa.
+# Rede de segurança do recálculo da comissão (Michel, 30/11/26). Venda da Hotmart/TMB entra no banco
+# operacional por fora do ETL e às vezes atrasada (lote TMB de 19–25/11 que chegou em 26/11). Quem
+# mantém o snapshot do mês em dia é o aviso do ETL (/api/etl/refresh → warm_active(origem="etl"):
+# marca o comercial desatualizado e recalcula), a cada ciclo curto do ETL (~20–30 min). Este ciclo só
+# recalcula quando o snapshot de algum mês aberto passou de `interval_min` ou está desatualizado — ou
+# seja, quando o ETL parou de avisar. Com o ETL em dia, custa uma consulta leve por rodada.
+def comercial_em_dia(versoes: dict | None, meses: list, agora, limite_min: int) -> bool:
+    """True se todo mês aberto de `meses` tem snapshot recente (até `limite_min`) e não
+    desatualizado. Sem leitura de versão (None), False: na dúvida, recalcula."""
+    from zoneinfo import ZoneInfo  # noqa: PLC0415
+    if not versoes:
+        return False
+    for mes in meses:
+        snap_v, fech_v = versoes.get(mes, (None, None))
+        if fech_v and fech_v[0]:
+            continue  # mês fechado é congelado, não se recalcula
+        if not snap_v:
+            return False
+        gerado, desatualizado = snap_v[0], snap_v[1]
+        if desatualizado or gerado is None:
+            return False
+        if gerado.tzinfo is None:
+            gerado = gerado.replace(tzinfo=ZoneInfo("America/Sao_Paulo"))
+        if agora - gerado > timedelta(minutes=limite_min):
+            return False
+    return True
+
+
 async def _periodic_comercial(interval_min: int) -> None:
     import os  # noqa: PLC0415
+    from datetime import datetime, timezone  # noqa: PLC0415
     while True:
         await asyncio.sleep(interval_min * 60)
         if os.environ.get("PRE_WARM_CACHE", "true").lower() != "true":
             continue
         try:
+            from frontend.services.comercial import snapshot as _snap  # noqa: PLC0415
+            versoes = await run_in_threadpool(_snap.versoes_guardadas)
+            if comercial_em_dia(versoes, meses_comercial(_snap.agora_sp()), datetime.now(timezone.utc),
+                                interval_min):
+                logger.info("Comercial (rede/%dmin): snapshots em dia (o ETL recalculou); nada a fazer.",
+                            interval_min)
+                continue
             await warm_comercial(origem=f"comercial/{interval_min}min")
         except Exception:
             logger.exception("Recálculo periódico do comercial falhou")

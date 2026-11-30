@@ -259,11 +259,54 @@ def test_ciclo_do_comercial_recalcula_a_cada_intervalo(monkeypatch):
             raise RuntimeError("banco fora")  # uma rodada que falha não para o ciclo
     monkeypatch.setattr(pw.asyncio, "sleep", sleep)
     monkeypatch.setattr(pw, "warm_comercial", warm)
+    monkeypatch.setattr(snap, "versoes_guardadas", lambda: None)  # sem versão: na dúvida, recalcula
     monkeypatch.setenv("PRE_WARM_CACHE", "true")
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(pw._periodic_comercial(30))
     assert esperas == [1800, 1800, 1800]
     assert rodadas == ["comercial/30min", "comercial/30min"]
+
+
+def test_ciclo_do_comercial_nao_recalcula_se_o_etl_ja_recalculou(monkeypatch):
+    import asyncio
+    from datetime import timezone
+    import frontend.services.prewarm as pw
+    esperas, rodadas = [], []
+
+    async def sleep(seg):
+        esperas.append(seg)
+        if len(esperas) > 1:
+            raise asyncio.CancelledError
+
+    async def warm(origem="boot"):
+        rodadas.append(origem)
+    agora = datetime.now(timezone.utc)
+    recente = {m: ((agora, False, None), None) for m in pw.meses_comercial(snap.agora_sp())}
+    monkeypatch.setattr(pw.asyncio, "sleep", sleep)
+    monkeypatch.setattr(pw, "warm_comercial", warm)
+    monkeypatch.setattr(snap, "versoes_guardadas", lambda: recente)
+    monkeypatch.setenv("PRE_WARM_CACHE", "true")
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(pw._periodic_comercial(30))
+    assert rodadas == []
+
+
+def test_comercial_em_dia_regra():
+    from datetime import timezone
+    import frontend.services.prewarm as pw
+    agora = datetime(2026, 11, 30, 14, 0, tzinfo=timezone.utc)
+    nov, out = date(2026, 11, 1), date(2026, 10, 1)
+    novo = (datetime(2026, 11, 30, 13, 45, tzinfo=timezone.utc), False, None)
+    velho = (datetime(2026, 11, 30, 13, 20, tzinfo=timezone.utc), False, None)
+    assert pw.comercial_em_dia({nov: (novo, None), out: (novo, None)}, [nov, out], agora, 30)
+    assert not pw.comercial_em_dia({nov: (novo, None), out: (velho, None)}, [nov, out], agora, 30)
+    assert not pw.comercial_em_dia({nov: (novo, None), out: ((novo[0], True, None), None)}, [nov, out], agora, 30)
+    assert not pw.comercial_em_dia({nov: (novo, None)}, [nov, out], agora, 30)  # mês sem snapshot
+    assert pw.comercial_em_dia({nov: (novo, None), out: (velho, (True, None, None))}, [nov, out], agora, 30)  # fechado
+    assert not pw.comercial_em_dia(None, [nov, out], agora, 30)
+    # snapshot gravado sem fuso (SP)
+    sp = (datetime(2026, 11, 30, 10, 50), False, None)  # 10h50 SP = 13h50 UTC
+    assert pw.comercial_em_dia({nov: (sp, None), out: (sp, None)}, [nov, out], agora, 30)
 
 
 def test_ciclo_do_comercial_desligado_com_zero():

@@ -357,3 +357,55 @@ def test_listas_cadastrados_ativos_e_ver5():
     assert not google_pode_ingerir(mapa["PES-NOV-26"], _dt.date(2026, 10, 30))
     assert google_pode_ingerir(mapa["PES-NOV-26"], _dt.date(2026, 10, 31))
     assert google_pode_ingerir({}, _dt.date(2026, 10, 30))
+
+
+# ---------------------------------------------------------------------------- listas de vídeo (manual 4.1.6)
+from scripts.ads.listas_video import eh_distribuicao_do_expert  # noqa: E402
+from scripts.ads.meta import evento_video, ids_que_faltam, ids_video_do_criativo, regra_video  # noqa: E402
+
+
+def test_ids_video_anuncio_de_post_do_instagram_leva_pagina_e_midia_de_anuncio():
+    # AD024 do Ivan (30/11/26): cópia na Página + mídia AD no Instagram; o reel de origem fica fora
+    cr = {"video_id": "1800246971120869", "effective_instagram_media_id": "18110125756933737",
+          "source_instagram_media_id": "18346147219268986"}
+    assert ids_video_do_criativo(cr) == ["1800246971120869", "18110125756933737"]
+
+
+def test_ids_video_asset_feed_sem_repetir():
+    cr = {"video_id": "1", "asset_feed_spec": {"videos": [{"video_id": "1"}, {"video_id": "2"}, {}]}}
+    assert ids_video_do_criativo(cr) == ["1", "2"]
+
+
+def test_ids_video_estatico_nao_entra():
+    # carrossel/imagem tem mídia no Instagram, mas não é vídeo
+    assert ids_video_do_criativo({"effective_instagram_media_id": "17918513493462889"}) == []
+    assert ids_video_do_criativo({}) == []
+
+
+def test_regra_video_plana_com_numero_e_sem_repetir():
+    assert regra_video(["10", "20", "10"], evento_video(50)) == [
+        {"event_name": "video_view_50_percent", "object_id": 10},
+        {"event_name": "video_view_50_percent", "object_id": 20}]
+
+
+def test_evento_video_so_percentuais_da_casa():
+    assert evento_video(25) == "video_view_25_percent"
+    try:
+        evento_video(95)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("95% deveria ser recusado")
+
+
+def test_ids_que_faltam_compara_numero_e_texto():
+    regra = [{"event_name": "video_view_50_percent", "object_id": 10}]
+    assert ids_que_faltam(regra, ["10", "20", "20", 30]) == ["20", "30"]
+
+
+def test_distribuicao_do_expert_pelo_nome():
+    assert eh_distribuicao_do_expert("[MA][engajamento][distribuição][quente][felipe graton][25.08.26]", "felipe")
+    assert eh_distribuicao_do_expert("[TRÁFEGO] Distribuição Frio: Brabo Concursos - 21.05.24", "ivan")
+    assert eh_distribuicao_do_expert("[MA][engajamento][distribuição][frio][ivan neto][19.09.24]", "ivan")
+    assert not eh_distribuicao_do_expert("[ma][tráfego][distribuição][frio][mateus andrade][15.05.26]", "ivan")
+    assert not eh_distribuicao_do_expert("[MA][captação][ivan neto][PES-NOV-26]", "ivan")

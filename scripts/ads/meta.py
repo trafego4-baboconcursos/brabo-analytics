@@ -210,6 +210,43 @@ class Meta:
         ids = [c.replace("act_", "") for c in contas]
         self.post(f"{audience_id}/adaccounts", adaccounts=ids)
 
+    def ids_video_campanha(self, campanha_id: str) -> dict[str, str]:
+        """IDs que um público de vídeo precisa ter para contar as views dos anúncios da campanha: {id: anúncio}.
+        Anúncio de imagem/carrossel não entra. Ver `ids_video_do_criativo`."""
+        out: dict[str, str] = {}
+        for a in self.listar(f"{campanha_id}/ads", fields="id,name,creative{video_id,effective_instagram_media_id,"
+                                                           "asset_feed_spec{videos}}"):
+            for i in ids_video_do_criativo(a.get("creative") or {}):
+                out.setdefault(i, a["name"])
+        return out
+
+    def criar_publico_video(self, conta: str, nome: str, ids: Iterable[str], percentual: int, dias: int,
+                            descricao: str = "") -> str:
+        """Público de engajamento de vídeo (viu 25/50/75%) já com a regra plana (manual 4.1.6)."""
+        r = self.post(f"{conta}/customaudiences", name=nome, subtype="ENGAGEMENT", retention_days=dias,
+                      rule=regra_video(ids, evento_video(percentual)), prefill=True, description=descricao or None)
+        return r["id"]
+
+    def acrescentar_videos_publico(self, audience_id: str, ids: Iterable[str], esperar: float = 5) -> list[str]:
+        """Acrescenta na regra de um público de vídeo os IDs que faltam, mantendo os que já estão (editar no
+        lugar, nunca criar cópia). Mantém o evento (percentual) do público. Relê e confere. Devolve os acrescentados."""
+        atual = json.loads(self.get(audience_id, fields="rule")["rule"])
+        if not isinstance(atual, list) or not atual:
+            raise ValueError(f"{audience_id}: regra não é a lista plana de vídeo — conferir à mão")
+        eventos = {x["event_name"] for x in atual}
+        if len(eventos) != 1:
+            raise ValueError(f"{audience_id}: regra com mais de um evento {sorted(eventos)} — conferir à mão")
+        novos = ids_que_faltam(atual, ids)
+        if not novos:
+            return []
+        ja = [str(x["object_id"]) for x in atual]
+        self.post(audience_id, rule=regra_video(ja + novos, eventos.pop()))
+        time.sleep(esperar)
+        sobra = ids_que_faltam(json.loads(self.get(audience_id, fields="rule")["rule"]), novos)
+        if sobra:
+            raise RuntimeError(f"{audience_id}: depois de gravar ainda faltam {sobra}")
+        return novos
+
     def substituir_membros(self, audience_id: str, pessoas: list[dict]) -> int:
         """Troca TODOS os membros de um público de lista (usersreplace). `pessoas`: dicts com
         email, phone, first_name, last_name (o que tiver). Hash SHA-256 feito aqui. Retorna recebidos."""
@@ -352,6 +389,39 @@ def targeting_padrao(publico_ids: list[str], excluidos: list[str] | None = None,
     if reels:
         t.update(P.POSICOES_REELS)
     return t
+
+
+def ids_video_do_criativo(creative: dict) -> list[str]:
+    """IDs de um anúncio de vídeo que entram na regra de um público de vídeo (manual 4.1.6):
+    - `video_id` e `asset_feed_spec.videos[].video_id`: cópia do vídeo na Página (views no Facebook);
+    - `effective_instagram_media_id`: mídia de anúncio no Instagram (views no Instagram). Em anúncio feito com
+      post do Instagram é um ID próprio (media_product_type AD), diferente do reel de origem.
+    O reel orgânico (`source_instagram_media_id`) fica fora: a lista mede o que a verba comprou.
+    Sem vídeo (imagem, carrossel) devolve [] — a mídia do Instagram de um estático não é vídeo."""
+    vids = [str(creative["video_id"])] if creative.get("video_id") else []
+    vids += [str(v["video_id"]) for v in (creative.get("asset_feed_spec") or {}).get("videos") or [] if v.get("video_id")]
+    if not vids:
+        return []
+    if creative.get("effective_instagram_media_id"):
+        vids.append(str(creative["effective_instagram_media_id"]))
+    return list(dict.fromkeys(vids))
+
+
+def evento_video(percentual: int) -> str:
+    """Só os percentuais já usados na casa (25/50/75); outro evento, conferir o nome na API antes de acrescentar."""
+    if percentual not in (25, 50, 75):
+        raise ValueError(f"percentual de vídeo não usado na casa: {percentual}")
+    return f"video_view_{percentual}_percent"
+
+
+def regra_video(ids: Iterable[str], evento: str) -> list[dict]:
+    """Regra plana do público de vídeo. `object_id` como número: com texto a interface não abre para editar."""
+    return [{"event_name": evento, "object_id": int(i)} for i in dict.fromkeys(str(i) for i in ids)]
+
+
+def ids_que_faltam(regra: list[dict], ids: Iterable[str]) -> list[str]:
+    ja = {str(x.get("object_id")) for x in regra}
+    return [i for i in dict.fromkeys(str(i) for i in ids) if i not in ja]
 
 
 def regra_site_por_url(pixel_ids: list[str], url_contem: list[str], dias: int = 180) -> dict:

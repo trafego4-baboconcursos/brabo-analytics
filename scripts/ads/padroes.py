@@ -112,6 +112,27 @@ LISTAS_CADASTRADOS = {
                   "google_criada": "2026-10-30", "ate": "2026-11-16"},
 }
 
+# Listas de vídeo da distribuição (Facebook/Meta). A lista só conta os vídeos que estão na regra: todo anúncio
+# novo de vídeo precisa entrar nela (scripts/ads/listas_video.py; manual 4.1.6). `nome`: trechos do nome da
+# campanha [distribuição] que identificam o expert; `publicos`: as listas que recebem os vídeos dele.
+LISTAS_VIDEO_DISTRIBUICAO = {
+    "felipe": {"contas": [META_CONTAS["felipe_nova"], META_CONTAS["felipe_antiga"]], "nome": ("felipe graton",),
+               "publicos": ["120251656961770549",    # Viu 50% - Distribuição Felipe Graton - 60D (criada 30/11/26)
+                            "120251656962730549",    # Viu 75% - ... - 60D
+                            "120251656962910549",    # Viu 50% - ... - 180D
+                            "120251656965290549"]},  # Viu 25% - ... - 180D
+    "ivan": {"contas": [META_CONTAS["ca2_anunciante"]], "nome": ("ivan neto", "brabo concursos"),
+             "publicos": ["120213623874960754",      # Viu 50% - Distribuição Brabo Concursos - 60D
+                          "120213623851430754",      # Viu 75% - ... - 60D
+                          "120213623814560754",      # Viu 50% - ... - 180D (compartilhada com a conta do Felipe)
+                          "120213623703340754"]},    # Viu 25% - ... - 180D
+    "mateus": {"contas": [META_CONTAS["ca2_anunciante"]], "nome": ("mateus andrade",),
+               "publicos": ["120212880905670754",    # Viu 50% - Distribuição Mateus Andrade - 60D
+                            "120212880821550754",    # Viu 75% - ... - 60D
+                            "120212766554500754",    # Viu 50% - ... - 180D
+                            "120212766470010754"]},  # Viu 25% - ... - 180D
+}
+
 # --------------------------------------------------------------------------- Nomes
 EXPERTS = ("mateus", "ivan", "felipe")
 # Lançamento normal não leva tag de expert no nome (só as Blacks): o expert sai do prefixo do código.

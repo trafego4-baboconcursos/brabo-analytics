@@ -241,7 +241,7 @@ async def warm_active(codes: Iterable[str] | None = None, invalidate: bool = Fal
                     await warm_launch(l, find_previous_launch(l, launches), launches)
                 except Exception as exc:
                     # Uma exceção fora dos blocos (que já se protegem sozinhos) abortava o aquecimento de TODOS os
-                    # seguintes e só aparecia num log. Agora avisa no Slack e segue para o próximo.
+                    # seguintes e só aparecia num log. Agora avisa no Google Chat e segue para o próximo.
                     logger.exception("Aquecimento (%s): %s falhou", origem, l.code)
                     try:
                         from frontend.services.vigia_etl import avisar_falha_aquecimento  # noqa: PLC0415

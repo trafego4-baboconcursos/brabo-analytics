@@ -480,7 +480,7 @@ def _carrinho_par(launch: Any, previous: Any) -> tuple:
 
 
 # Por que o snapshot de cada lançamento não foi regravado na última tentativa (memória do processo).
-# Lido pelo vigia (vigia_etl.py), que avisa no Slack quando um snapshot ativo fica velho — antes isso só
+# Lido pelo vigia (vigia_etl.py), que avisa no Google Chat quando um snapshot ativo fica velho — antes isso só
 # aparecia num warning de log que ninguém lê (BV-26 ficou 3 dias com número velho em 23/10/26).
 ULTIMA_FALHA: dict[str, dict] = {}
 
@@ -542,7 +542,7 @@ async def refresh_debriefing_snapshot(launch: Any, launches: list) -> None:
             await run_in_threadpool(avisar_falha_aquecimento, launch.code, list(falhas),
                                     ULTIMA_FALHA[launch.code]["detalhes"])
         except Exception:
-            logger.exception("Não deu pra avisar a falha do aquecimento de %s no Slack", launch.code)
+            logger.exception("Não deu pra avisar a falha do aquecimento de %s no Google Chat", launch.code)
         existente = await run_in_threadpool(read_snapshot, launch.code)
         if existente:
             logger.warning("Snapshot do debriefing de %s NÃO regravado: falhas em %s (mantido o de %s).",

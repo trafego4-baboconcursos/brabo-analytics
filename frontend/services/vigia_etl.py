@@ -19,7 +19,10 @@ DOIS TIPOS DE PROBLEMA:
      serviço do ETL ficou com o código antigo, sobrescrevendo a `leads` sem
      gravar o histórico.
 
-MENSAGEM: Slack, no mesmo canal e bot do alerta de orçamento. Uma mensagem
+MENSAGEM: Google Chat, no mesmo espaço do alerta de orçamento (`GCHAT_WEBHOOK_URL`,
+espaço "Orçamento"); o Slack fechou em 01/12/26 e só fica como reserva se a
+variável do Chat estiver vazia. Emoji vai em Unicode: o código `:warning:` do
+Slack aparece como texto cru no Chat. Uma mensagem
 quando o problema aparece, lembrete a cada `LEMBRETE_H` enquanto durar, e uma
 quando normaliza. O estado fica em memória: depois de um restart do site, no
 máximo uma mensagem repetida — aceitável, e evita criar tabela só pra isso.
@@ -217,16 +220,40 @@ def _ler_estado_banco() -> tuple[dict[str, datetime | None], datetime | None, in
     return ultimas, historico, sem_historico
 
 
-def _enviar_slack(mensagem: str) -> bool:
-    """chat.postMessage com o mesmo bot e canal do alerta de orçamento."""
+# O Chat recusa mensagem acima de 32.000 bytes. As do vigia são curtas, mas o aviso de aquecimento carrega o texto
+# do erro de cada bloco: corta com folga em vez de perder o aviso inteiro.
+LIMITE_BYTES_CHAT = 30_000
+
+
+def _cortar(mensagem: str, limite: int = LIMITE_BYTES_CHAT) -> str:
+    dados = mensagem.encode("utf-8")
+    if len(dados) <= limite:
+        return mensagem
+    return dados[: limite - 40].decode("utf-8", errors="ignore") + "\n… (mensagem cortada)"
+
+
+def _enviar_alerta(mensagem: str) -> bool:
+    """Google Chat (webhook do espaço do alerta de orçamento); Slack só se o Chat não estiver configurado."""
+    import requests  # noqa: PLC0415
+
+    webhook = os.environ.get("GCHAT_WEBHOOK_URL")
+    if webhook:
+        try:
+            r = requests.post(webhook, json={"text": _cortar(mensagem)}, timeout=15,
+                              headers={"Content-Type": "application/json; charset=UTF-8"})
+            if not r.ok:
+                logger.error("Vigia do ETL: Google Chat recusou a mensagem (%s): %s", r.status_code, r.text[:300])
+            return r.ok
+        except Exception:
+            logger.exception("Vigia do ETL: falha ao enviar para o Google Chat")
+            return False
+
     token = os.environ.get("SLACK_BOT_TOKEN")
     canal = os.environ.get("SLACK_BUDGET_CHANNEL")
     if not token or not canal:
-        logger.warning("Vigia do ETL: SLACK_BOT_TOKEN/SLACK_BUDGET_CHANNEL ausentes neste "
-                       "serviço — o alerta só aparece na tela.")
+        logger.warning("Vigia do ETL: GCHAT_WEBHOOK_URL ausente neste serviço — o alerta só aparece na tela.")
         return False
     try:
-        import requests  # noqa: PLC0415
         r = requests.post(
             "https://slack.com/api/chat.postMessage",
             headers={"Authorization": f"Bearer {token}"},
@@ -250,25 +277,25 @@ _ULTIMO_AVISO_FALHA: dict[str, datetime] = {}
 
 def avisar_falha_aquecimento(codigo: str, blocos: list[str], detalhes: dict[str, str] | None = None,
                              agora: datetime | None = None) -> bool:
-    """Manda ao Slack os blocos que falharam no aquecimento de `codigo` e o texto do erro. True se enviou."""
+    """Manda ao Google Chat os blocos que falharam no aquecimento de `codigo` e o texto do erro. True se enviou."""
     agora = agora or datetime.now(timezone.utc)
     ultimo = _ULTIMO_AVISO_FALHA.get(codigo)
     if ultimo is not None and agora - ultimo < timedelta(hours=AVISO_FALHA_INTERVALO_H):
         return False
     det = detalhes or {}
-    linhas = [f":warning: *Aquecimento do debriefing falhou — {codigo}*"]
+    linhas = [f"⚠️ *Aquecimento do debriefing falhou — {codigo}*"]
     linhas += [f"• {b}" + (f" — {det[b]}" if b in det else "") for b in blocos]
     linhas.append("O snapshot anterior foi mantido (a página mostra o último número bom). `?ao_vivo=1` na URL do debriefing calcula ao vivo.")
-    _ULTIMO_AVISO_FALHA[codigo] = agora   # marca mesmo se o Slack recusar: evita martelar a API a cada ciclo
-    return _enviar_slack(chr(10).join(linhas))
+    _ULTIMO_AVISO_FALHA[codigo] = agora   # marca mesmo se o Chat recusar: evita martelar a API a cada ciclo
+    return _enviar_alerta(chr(10).join(linhas))
 
 
 def _mensagem_problema(problemas: list[dict], lembrete: bool) -> str:
     so_snapshot = all(p["tipo"] == "snapshot_velho" for p in problemas)
     if so_snapshot:
-        cab = ":warning: *Debriefing desatualizado — Brabo Analytics*" if not lembrete             else ":warning: *Lembrete: debriefing continua desatualizado — Brabo Analytics*"
+        cab = "⚠️ *Debriefing desatualizado — Brabo Analytics*" if not lembrete             else "⚠️ *Lembrete: debriefing continua desatualizado — Brabo Analytics*"
     else:
-        cab = ":rotating_light: *ETL parado — Brabo Analytics*" if not lembrete             else ":rotating_light: *Lembrete: o ETL continua parado — Brabo Analytics*"
+        cab = "🚨 *ETL parado — Brabo Analytics*" if not lembrete             else "🚨 *Lembrete: o ETL continua parado — Brabo Analytics*"
     linhas = [cab] + [f"• {p['texto']}" for p in problemas]
     if any(p["tipo"] != "snapshot_velho" for p in problemas):
         linhas.append("Enquanto isso, as páginas não atualizam e o histórico de UTM não registra "
@@ -293,16 +320,16 @@ def checar_e_avisar(agora: datetime | None = None) -> list[dict]:
 
     if problemas and not tinha:
         ESTADO["desde"] = agora
-        if _enviar_slack(_mensagem_problema(problemas, lembrete=False)):
+        if _enviar_alerta(_mensagem_problema(problemas, lembrete=False)):
             ESTADO["avisado_em"] = agora
         logger.error("Vigia do ETL: %s", "; ".join(p["texto"] for p in problemas))
     elif problemas and tinha:
         ultimo_aviso = ESTADO["avisado_em"] or ESTADO["desde"]
         if ultimo_aviso is None or agora - ultimo_aviso >= timedelta(hours=LEMBRETE_H):
-            if _enviar_slack(_mensagem_problema(problemas, lembrete=True)):
+            if _enviar_alerta(_mensagem_problema(problemas, lembrete=True)):
                 ESTADO["avisado_em"] = agora
     elif not problemas and tinha:
-        _enviar_slack(":white_check_mark: *ETL normalizado — Brabo Analytics*\n"
+        _enviar_alerta("✅ *ETL normalizado — Brabo Analytics*\n"
                       "Todas as fontes voltaram a carregar e o histórico de UTM está sendo gravado.")
         ESTADO["desde"] = None
         ESTADO["avisado_em"] = None

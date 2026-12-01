@@ -2,7 +2,7 @@
 titulo: "Arquitetura do Brabo Analytics — 2026-11-03"
 area: sistema
 status: vigente
-atualizado: 2026-11-30
+atualizado: 2026-12-01
 responde:
   - "onde fica o monitor de boas-vindas no dia de abertura do carrinho"
   - "por que codigo_sck e codigo_src da hotmart estao vazios"
@@ -459,6 +459,9 @@ relacionados:
 >
 >
 > **Distribuição com Brabo Editora, miniaturas, quebra do perpétuo e ano no menu (2026-11-26)**
+>
+>
+> **Reabertura de carrinho e vendas da conta Brabo Editora no lançamento (2026-11-30)**
 >
 
 <!-- SUMARIO:FIM -->
@@ -2022,7 +2025,7 @@ O classificador de campanha (`categorizar_campanha_meta/_google`) só usa o voca
 1. **ETL parado** — fonte crítica sem carga OK além do limite: Meta e Google 2h, Active Campaign 3h (~4x a cadência real medida no `etl_runs`: 30 min e 60 min).
 2. **Histórico não grava** — o Active Campaign carrega mas o `lead_utm_lancamento` não é escrito há mais de 3h. Foi o estado real de 07/10/26 às 16:24: site atualizado, serviço do ETL ainda com o código antigo, reescrevendo 16.271 leads sem gravar histórico. Com o AC parado, só o primeiro aviso sai (o segundo seria consequência).
 
-**Mensagem no Slack** pelo mesmo bot e canal do alerta de orçamento (`SLACK_BOT_TOKEN`, `SLACK_BUDGET_CHANNEL`) — **essas variáveis precisam existir no serviço do site**, não só no do ETL; sem elas o vigia avisa só na tela e loga um aviso. Uma mensagem quando o problema aparece, lembrete a cada 6h, e uma quando normaliza. Estado em memória: depois de um restart, no máximo uma mensagem repetida.
+**Mensagem no Google Chat** (desde 01/12/26, quando o Slack da Brabo fechou), no mesmo espaço do alerta de orçamento ("Orçamento"), pelo webhook `GCHAT_WEBHOOK_URL`. **Essa variável precisa existir no serviço do site** (`brabo-analytics`), não só no do ETL; sem ela o vigia cai no Slack antigo (`SLACK_BOT_TOKEN`/`SLACK_BUDGET_CHANNEL`), e sem nenhum dos dois avisa só na tela e loga um aviso. Emoji vai em Unicode (⚠️ 🚨 ✅): o código `:warning:` do Slack aparece como texto cru no Chat. A mensagem é cortada em 30.000 bytes, porque o Chat recusa acima de 32.000. Uma mensagem quando o problema aparece, lembrete a cada 6h, e uma quando normaliza. Estado em memória: depois de um restart, no máximo uma mensagem repetida.
 
 **Na tela**, faixa vermelha no topo de todas as páginas, vinda do mesmo estado (zero consulta por página). A faixa antiga de "dados desatualizados" (`ETL_STALE_HOURS`, 25h) fica escondida quando o vigia já acusou.
 

@@ -3,7 +3,7 @@
 O vigia mora no site porque o ETL parado não consegue avisar que parou. Desde
 07/10/26 isso pesa mais: o histórico de UTM por lançamento só registra o que o
 ETL vê, então ETL parado = cadastros sem histórico, em silêncio. Estes testes
-não tocam banco nem Slack.
+não tocam banco nem o Google Chat.
 """
 from __future__ import annotations
 
@@ -63,11 +63,11 @@ def test_ac_parado_nao_duplica_com_historico_parado():
 
 @pytest.fixture
 def vigia(monkeypatch):
-    """checar_e_avisar com banco e Slack trocados por memória."""
+    """checar_e_avisar com banco e Google Chat trocados por memória."""
     enviadas: list[str] = []
     estado = {"ultimas": _frescas(), "historico": AGORA - timedelta(minutes=10)}
     monkeypatch.setattr(v, "_ler_estado_banco", lambda: (estado["ultimas"], estado["historico"], estado.get("sem_historico")))
-    monkeypatch.setattr(v, "_enviar_slack", lambda msg: enviadas.append(msg) or True)
+    monkeypatch.setattr(v, "_enviar_alerta", lambda msg: enviadas.append(msg) or True)
     monkeypatch.setattr(v, "ESTADO", {"problemas": [], "checado_em": None, "desde": None, "avisado_em": None})
     return estado, enviadas
 
@@ -152,7 +152,7 @@ def test_lista_de_falhas_guarda_o_erro_ativo():
 
 def test_aviso_imediato_de_falha_do_aquecimento_traz_o_erro_e_nao_repete_em_2h(monkeypatch):
     enviadas = []
-    monkeypatch.setattr(v, "_enviar_slack", lambda msg: enviadas.append(msg) or True)
+    monkeypatch.setattr(v, "_enviar_alerta", lambda msg: enviadas.append(msg) or True)
     monkeypatch.setattr(v, "_ULTIMO_AVISO_FALHA", {})
     det = {"caminho_comprador": "KeyError: 'phone_por_email'"}
     assert v.avisar_falha_aquecimento("BV-26", ["caminho_comprador", "leads"], det, AGORA) is True
@@ -176,3 +176,40 @@ def test_historico_parado_com_cadastro_novo_sem_historico_avisa():
 def test_historico_parado_nao_medido_mantem_regra_antiga():
     problemas = v.avaliar(_frescas(), AGORA - timedelta(hours=7), AGORA, leads_sem_historico=None)
     assert [p["tipo"] for p in problemas] == ["historico_parado"]
+
+
+def test_destino_prefere_google_chat_e_corta_mensagem_grande(monkeypatch):
+    """Com GCHAT_WEBHOOK_URL, vai para o Chat (e não para o Slack) e nunca passa do teto de 32.000 bytes."""
+    import requests
+
+    chamadas = []
+
+    class Resp:
+        ok, status_code, text = True, 200, "{}"
+
+    monkeypatch.setattr(requests, "post", lambda url, **kw: chamadas.append((url, kw)) or Resp())
+    monkeypatch.setenv("GCHAT_WEBHOOK_URL", "https://chat.googleapis.com/v1/spaces/X/messages?key=k")
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb")
+    monkeypatch.setenv("SLACK_BUDGET_CHANNEL", "#c")
+    assert v._enviar_alerta("✅ " + "á" * 40_000) is True
+    assert len(chamadas) == 1 and chamadas[0][0].startswith("https://chat.googleapis.com/")
+    assert len(chamadas[0][1]["json"]["text"].encode("utf-8")) <= 32_000
+
+
+def test_sem_chat_cai_no_slack(monkeypatch):
+    import requests
+
+    chamadas = []
+
+    class Resp:
+        ok, text = True, '{"ok": true}'
+
+        def json(self):
+            return {"ok": True}
+
+    monkeypatch.setattr(requests, "post", lambda url, **kw: chamadas.append(url) or Resp())
+    monkeypatch.delenv("GCHAT_WEBHOOK_URL", raising=False)
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb")
+    monkeypatch.setenv("SLACK_BUDGET_CHANNEL", "#c")
+    assert v._enviar_alerta("oi") is True
+    assert chamadas == ["https://slack.com/api/chat.postMessage"]

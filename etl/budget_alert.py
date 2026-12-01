@@ -87,14 +87,68 @@ _MAX_FALHAS = 5
 _PAUSA_HORAS = 6.0
 
 
-def enviar_slack(mensagem: str) -> bool:
-    """Envia via Slack Web API (chat.postMessage) usando um Bot Token — o bot
-    precisa estar adicionado/convidado no canal de destino. Retorna True se
-    o Slack aceitou (usado pra registrar last_sent e permitir catch-up)."""
+_GCHAT_LIMITE_BYTES = 30_000   # margem sobre os 32.000 que a API do Chat aceita
+
+
+def _partir_para_o_chat(mensagem: str) -> list[str]:
+    """Quebra o relatório em mensagens que cabem no limite da API do Chat.
+
+    O relatório cresce com o número de lançamentos e etapas ativas, então num
+    dia cheio ele passa de 32.000 bytes e o Chat recusaria tudo. O corte é
+    sempre em quebra de linha, pra não partir um bloco no meio.
+    """
+    pedacos: list[str] = []
+    atual = ""
+    for linha in mensagem.split("\n"):
+        candidato = f"{atual}\n{linha}" if atual else linha
+        if atual and len(candidato.encode("utf-8")) > _GCHAT_LIMITE_BYTES:
+            pedacos.append(atual)
+            atual = linha
+        else:
+            atual = candidato
+    if atual:
+        pedacos.append(atual)
+    return pedacos or [""]
+
+
+def _enviar_google_chat(webhook: str, mensagem: str) -> bool:
+    """Posta no espaço do Google Chat. True só se TODAS as partes entraram —
+    uma parte perdida deixaria o relatório pela metade, e aí é melhor o
+    catch-up reenviar inteiro no próximo horário."""
+    partes = _partir_para_o_chat(mensagem)
+    try:
+        import requests
+        for i, parte in enumerate(partes, start=1):
+            texto = parte if len(partes) == 1 else f"*(parte {i}/{len(partes)})*\n{parte}"
+            r = requests.post(webhook, json={"text": texto}, timeout=10)
+            r.raise_for_status()
+        logger.info("Alerta de orçamento enviado ao Google Chat com sucesso (%d mensagem(ns)).", len(partes))
+        return True
+    except Exception as e:
+        logger.error("Erro ao enviar alerta de orçamento ao Google Chat: %s", e)
+        return False
+
+
+def enviar_alerta(mensagem: str) -> bool:
+    """Manda o relatório pro destino configurado. Retorna True se o destino
+    aceitou (usado pra registrar last_sent e permitir catch-up).
+
+    Desde 01/12/2026 a comunicação interna da Brabo é no Google Chat, então
+    GCHAT_WEBHOOK_URL tem prioridade. As SLACK_* continuam sendo lidas como
+    reserva: enquanto o webhook do Chat não estiver preenchido, nada muda.
+
+    A mensagem não precisa de conversão entre os dois. Ela só usa *negrito*,
+    que é igual no mrkdwn do Slack e no markup do Chat, e não tem link no
+    formato <url|texto> nem citação com ">", que são os dois pontos onde o
+    Chat se comporta diferente.
+    """
+    webhook = os.environ.get("GCHAT_WEBHOOK_URL")
+    if webhook:
+        return _enviar_google_chat(webhook, mensagem)
     token = os.environ.get("SLACK_BOT_TOKEN")
     channel = os.environ.get("SLACK_BUDGET_CHANNEL")
     if not token or not channel:
-        logger.warning("SLACK_BOT_TOKEN/SLACK_BUDGET_CHANNEL não configurados — mensagem não enviada.")
+        logger.warning("Nenhum destino configurado (GCHAT_WEBHOOK_URL, ou SLACK_BOT_TOKEN + SLACK_BUDGET_CHANNEL) — mensagem não enviada.")
         return False
     try:
         import requests
@@ -680,7 +734,7 @@ def rodar_alerta_orcamento() -> None:
         else:
             partes.append("\nNenhuma novidade — nenhum lançamento com etapa ativa ou fechamento hoje.")
 
-        enviado = enviar_slack("\n".join(partes))
+        enviado = enviar_alerta("\n".join(partes))
         # last_sent só marca quando o Slack aceitou — se falhou, o catch-up do
         # próximo boot/horário reenvia em vez de dar o horário como cumprido
         _save_state(state, sent=enviado)

@@ -105,7 +105,7 @@ def test_relatorio_denuncia_lancamento_em_andamento_sem_etapas(monkeypatch):
                         lambda c, cfg, h, st: (processados.append(c) or (f"bloco {c}" if cfg.get("etapas") else None), []))   # como o real: sem etapas, sem bloco
     monkeypatch.setattr(ba, "_load_state", lambda: {})
     monkeypatch.setattr(ba, "_save_state", lambda *a, **k: None)
-    monkeypatch.setattr(ba, "enviar_slack", lambda m: enviadas.append(m) or True)
+    monkeypatch.setattr(ba, "enviar_alerta", lambda m: enviadas.append(m) or True)
 
     ba.rodar_alerta_orcamento()
 

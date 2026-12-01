@@ -230,3 +230,12 @@ def paleta_do_produto(prefixo: str | None) -> list[str]:
 # líquido R$ 12.312.185,86). Taxa efetiva (não a contratada de 4,67%): inclui tarifas fixas, antecipação e mix
 # de parcelas. Atualizar quando o financeiro fechar novos meses. Hotmart NÃO usa: já vem líquida.
 TMB_FATOR_LIQUIDO = 0.951453
+
+# Fator por mês de efetivação, onde o financeiro fechou um valor diferente. Novembro/26: com antecipação o repasse (coluna T)
+# ÷ ticket do contas a receber de 24/11 deu 0,992010 (TMB de novembro fechada em R$ 1.216.737,63 pelo financeiro, 01/12/26);
+# a comissão da antecipação não entra. Sem antecipação o mês volta a 0,951453. Só o /empresa usa por ora.
+TMB_FATOR_LIQUIDO_POR_MES: dict[tuple[int, int], float] = {(2026, 11): 0.992010}
+
+
+def tmb_fator_liquido(ano: int, mes: int) -> float:
+    return TMB_FATOR_LIQUIDO_POR_MES.get((ano, mes), TMB_FATOR_LIQUIDO)

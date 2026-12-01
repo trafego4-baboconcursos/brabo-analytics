@@ -62,3 +62,9 @@ def test_frescor_limite_menor_com_carrinho_aberto():
     assert avaliar(datetime(2026, 11, 30, 8, 0), agora, True)["atrasada"]       # 4 h parado com carrinho aberto
     assert not avaliar(datetime(2026, 11, 30, 8, 0), agora, False)["atrasada"]  # mesmo atraso, carrinho fechado
     assert avaliar(None, agora, False)["atrasada"]                               # nenhuma venda
+
+
+def test_fator_tmb_por_mes_novembro_26_usa_o_do_financeiro():
+    from src.constants import TMB_FATOR_LIQUIDO, tmb_fator_liquido
+    assert tmb_fator_liquido(2026, 11) == 0.992010
+    assert tmb_fator_liquido(2026, 10) == TMB_FATOR_LIQUIDO and tmb_fator_liquido(2025, 11) == TMB_FATOR_LIQUIDO

@@ -24,7 +24,7 @@ import pandas as pd
 from sqlalchemy import text
 
 from logger import get_logger
-from src.constants import TMB_FATOR_LIQUIDO
+from src.constants import tmb_fator_liquido
 from frontend.db import _get_engine, _get_users_engine
 from frontend.db_readers._vendas_comum import (
     parse_ts_brt,
@@ -37,7 +37,7 @@ logger = get_logger("db")
 
 # Total da TMB no ano = mesmo critério do relatório "contas a receber por data de efetivação" do financeiro:
 # `tmb_oficial` com status 'Efetivado', soma do `ticket` pela `data_efetivado` (DD/MM/AAAA, ISO ou epoch),
-# × TMB_FATOR_LIQUIDO. (Antes: `tmb_clean_oficial.valor_liquido` pela data de criação do pedido — ficava com 22
+# × fator do mês de efetivação (`tmb_fator_liquido`; novembro/26 = 0,992010, demais 0,951453). (Antes: `tmb_clean_oficial.valor_liquido` pela data de criação do pedido — ficava com 22
 # pedidos efetivados a menos em 2026 e ~R$ 36 mil abaixo do financeiro.)
 _TMB_ANO_SQL = "SELECT pedido, ticket, data_efetivado FROM tmb_oficial WHERE status = 'Efetivado'"
 
@@ -87,7 +87,7 @@ def _hotmart_ano(ano: int, tabela: str = "hotmart_clean_oficial", produtor: str 
 
 def _tmb_ano(ano: int) -> dict:
     df = pd.read_sql(text(_TMB_ANO_SQL), _get_users_engine())
-    vendas, ticket = 0, 0.0
+    vendas, receita = 0, 0.0
     for _, row in df.iterrows():
         ts = parse_ts_brt(row.get("data_efetivado"))
         if ts is None or ts.year != ano:
@@ -99,8 +99,8 @@ def _tmb_ano(ano: int) -> dict:
         if valor <= 0:
             continue
         vendas += 1
-        ticket += valor
-    return {"vendas": vendas, "receita": ticket * TMB_FATOR_LIQUIDO}
+        receita += valor * tmb_fator_liquido(ts.year, ts.month)  # fator do mês de efetivação
+    return {"vendas": vendas, "receita": receita}
 
 
 def _editora_ano(ano: int) -> dict:

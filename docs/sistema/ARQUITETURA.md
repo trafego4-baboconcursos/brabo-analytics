@@ -463,6 +463,9 @@ relacionados:
 >
 > **Reabertura de carrinho e vendas da conta Brabo Editora no lançamento (2026-11-30)**
 >
+>
+> **Fator da TMB por mês no total da empresa (2026-12-01)**
+>
 
 <!-- SUMARIO:FIM -->
 
@@ -3072,3 +3075,7 @@ Card «Receita Líquida» do debriefing e do `/resumo` mostram a quebra «Lança
 **Monitoramento.** `etl/monitor_frescor_hotmart.py` (job `rodar_frescor_hotmart` no scheduler, 2x por hora) olha a última venda de `hotmart_clean_oficial` e, quando algum lançamento com carrinho aberto usa a conta Editora, de `hotmart_editora_clean_oficial`; alerta no webhook se passar de **3 h** com carrinho aberto ou **25 h** fora dele (1 alerta a cada 3 h por tabela). A carga das duas tabelas é externa (webhook do Mateus). `scripts/conferir_editora.py --desde AAAA-MM-DD` lista, somente leitura, as vendas da Editora que não são de perpétuo nem de nenhum lançamento. Ainda **não** há faixa de frescor no painel.
 
 **Testes:** `tests/test_reabertura_carrinho.py`.
+
+## Fator da TMB por mês no total da empresa (2026-12-01)
+
+O `/empresa` (`frontend/db_readers/empresa.py::_tmb_ano`) agora multiplica o ticket de cada pedido TMB pelo fator do **mês de efetivação**: `src.constants.tmb_fator_liquido(ano, mes)`. Novembro/26 usa 0,992010 (repasse ÷ ticket do contas a receber de 24/11, com antecipação; o financeiro fechou a TMB de novembro em R$ 1.216.737,63, a comissão da antecipação não entra) e os demais meses seguem em `TMB_FATOR_LIQUIDO` (0,951453). Efeito medido em nov/26: ticket R$ 1.224.649,15, de R$ 1.165.196 para R$ 1.214.864 (+R$ 49,7 mil). Só o `/empresa` usa o fator por mês: as páginas de lançamento, `tmb.py` e a comissão do comercial seguem com o fator único. Quando a antecipação acabar, o mês volta ao fator padrão (basta não ter entrada em `TMB_FATOR_LIQUIDO_POR_MES`). Ficam alinhados ao Painel Growth, mas **não** aplicados: regra dos 7 dias corridos para reembolso/disputa/cancelamento e a lista manual de vendas recuperadas (R$ 1.491,36), aguardando o financeiro confirmar o cancelamento da TMB depois de 7 dias.

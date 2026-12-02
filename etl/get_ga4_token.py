@@ -7,9 +7,13 @@ ser autorizada:
 
     python etl/get_ga4_token.py                      # grava GA4_REFRESH_TOKEN
     python etl/get_ga4_token.py --env-var GA4_REFRESH_TOKEN_MATEUS
+    python etl/get_ga4_token.py --editar             # grava GA4_EDIT_REFRESH_TOKEN (Admin API:
+                                                     # eventos-chave, dimensoes, streams; + leitura)
 
 No navegador, faça login com a conta Google que tem acesso à(s)
-propriedade(s) GA4 desejada(s).
+propriedade(s) GA4 desejada(s). Para --editar, a conta precisa ser Editor
+(ou Administrador) na propriedade. O ETL segue usando o GA4_REFRESH_TOKEN,
+so leitura.
 """
 
 import os
@@ -29,6 +33,10 @@ load_dotenv()
 PORT = 8080
 REDIRECT_URI = f"http://localhost:{PORT}"
 SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
+# Edicao via Admin API (eventos-chave, dimensoes personalizadas, streams...). O readonly vai junto
+# porque a Data API (relatorios) nao aceita o analytics.edit sozinho.
+SCOPE_EDITAR = ("https://www.googleapis.com/auth/analytics.edit "
+                "https://www.googleapis.com/auth/analytics.readonly")
 
 
 class OAuthCallbackHandler(BaseHTTPRequestHandler):
@@ -81,9 +89,14 @@ def update_env_file(env_var: str, refresh_token: str) -> bool:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--env-var", default="GA4_REFRESH_TOKEN",
-                        help="Nome da variavel gravada no .env (default: GA4_REFRESH_TOKEN)")
+    parser.add_argument("--env-var", default=None,
+                        help="Nome da variavel gravada no .env (default: GA4_REFRESH_TOKEN, "
+                             "ou GA4_EDIT_REFRESH_TOKEN com --editar)")
+    parser.add_argument("--editar", action="store_true",
+                        help="Escopo de EDICAO (Admin API) + leitura; grava GA4_EDIT_REFRESH_TOKEN")
     args = parser.parse_args()
+    args.env_var = args.env_var or ("GA4_EDIT_REFRESH_TOKEN" if args.editar else "GA4_REFRESH_TOKEN")
+    scope = SCOPE_EDITAR if args.editar else SCOPE
 
     client_id = os.environ.get("GOOGLE_ADS_CLIENT_ID")
     client_secret = os.environ.get("GOOGLE_ADS_CLIENT_SECRET")
@@ -94,7 +107,7 @@ def main():
         "client_id": client_id,
         "redirect_uri": REDIRECT_URI,
         "response_type": "code",
-        "scope": SCOPE,
+        "scope": scope,
         "access_type": "offline",
         "prompt": "consent",
     })

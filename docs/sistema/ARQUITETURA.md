@@ -2,8 +2,9 @@
 titulo: "Arquitetura do Brabo Analytics — 2026-11-03"
 area: sistema
 status: vigente
-atualizado: 2026-12-01
+atualizado: 2026-12-02
 responde:
+  - "como gerar token do ga4 com permissao de edicao"
   - "onde fica o monitor de boas-vindas no dia de abertura do carrinho"
   - "por que codigo_sck e codigo_src da hotmart estao vazios"
   - "como a pagina de matricula repassa src e sck para o checkout da hotmart"
@@ -465,6 +466,9 @@ relacionados:
 >
 >
 > **Fator da TMB por mês no total da empresa (2026-12-01)**
+>
+>
+> **Token do GA4 com escopo de edição — `GA4_EDIT_REFRESH_TOKEN` (2026-12-02)**
 >
 
 <!-- SUMARIO:FIM -->
@@ -3079,3 +3083,9 @@ Card «Receita Líquida» do debriefing e do `/resumo` mostram a quebra «Lança
 ## Fator da TMB por mês no total da empresa (2026-12-01)
 
 O `/empresa` (`frontend/db_readers/empresa.py::_tmb_ano`) agora multiplica o ticket de cada pedido TMB pelo fator do **mês de efetivação**: `src.constants.tmb_fator_liquido(ano, mes)`. Novembro/26 usa 0,992010 (repasse ÷ ticket do contas a receber de 24/11, com antecipação; o financeiro fechou a TMB de novembro em R$ 1.216.737,63, a comissão da antecipação não entra) e os demais meses seguem em `TMB_FATOR_LIQUIDO` (0,951453). Efeito medido em nov/26: ticket R$ 1.224.649,15, de R$ 1.165.196 para R$ 1.214.864 (+R$ 49,7 mil). Só o `/empresa` usa o fator por mês: as páginas de lançamento, `tmb.py` e a comissão do comercial seguem com o fator único. Quando a antecipação acabar, o mês volta ao fator padrão (basta não ter entrada em `TMB_FATOR_LIQUIDO_POR_MES`). Ficam alinhados ao Painel Growth, mas **não** aplicados: regra dos 7 dias corridos para reembolso/disputa/cancelamento e a lista manual de vendas recuperadas (R$ 1.491,36), aguardando o financeiro confirmar o cancelamento da TMB depois de 7 dias.
+
+## Token do GA4 com escopo de edição — `GA4_EDIT_REFRESH_TOKEN` (2026-12-02)
+
+`python etl/get_ga4_token.py --editar` gera um refresh token com `analytics.edit` + `analytics.readonly` (Admin API: eventos-chave, dimensões personalizadas, fluxos de dados) e grava em `GA4_EDIT_REFRESH_TOKEN`. Mesmo padrão do `GTM_EDIT_REFRESH_TOKEN`: token de edição separado, só no `.env` local, para ajuste pontual. O ETL e o painel continuam no `GA4_REFRESH_TOKEN`, só leitura — o token de edição não vai pro Easypanel. O readonly vai junto porque a Data API (relatórios) não aceita o `analytics.edit` sozinho. Gerado em 02/12/26, com acesso às 9 propriedades das contas "Mateus Andrade", "Mateus Andrade 1" e "GA4 - Brabo Concursos"; a Admin API já está ativa no projeto do client OAuth do Google Ads. Editar só funciona onde a conta autorizada é Editor/Administrador na propriedade.
+
+Na mesma verificação, `YOUTUBE_REFRESH_TOKEN` (PBB/Felipe) e `YOUTUBE_REFRESH_TOKEN_PI` (Mateus) voltaram `invalid_grant` com os dois client JSON de `youtube/` — revogados/expirados; refazer com `python etl/get_youtube_token.py` logado no canal de cada um, e atualizar `.env` e Easypanel.

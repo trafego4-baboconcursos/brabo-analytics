@@ -640,11 +640,13 @@ def _base_ctx(
 
     month_order = {"JAN": 1, "FEV": 2, "MAR": 3, "ABR": 4, "MAI": 5, "JUN": 6, "JUL": 7, "AGO": 8, "SET": 9, "OUT": 10, "NOV": 11, "DEZ": 12}
     # Ano global (seletor do Calendário): ?ano= → cookie → ano corrente. O seletor de lançamentos
-    # lista os do ano escolhido e os que rodam dentro dele (PI-JAN-27 começa em 14/12/26), mais o
-    # lançamento aberto, de qualquer ano. O ano do código entra na ordem: o de 2027 vem depois dos de 2026.
+    # lista só os do ano escolhido (pelo ano do código: PI-JAN-27 só aparece com 2027 selecionado, mesmo
+    # começando em 14/12/26), mais o lançamento aberto, de qualquer ano. O Calendário e a página
+    # Lançamentos continuam mostrando o que atravessa o ano (`roda_no_ano`).
     _anos = anos_disponiveis(visible_launches)
     ano_sel = resolver_ano(_anos, request.query_params.get("ano"), request.cookies.get(ANO_COOKIE))
-    _no_ano = {l.code for l in roda_no_ano(visible_launches, ano_sel)}
+    _no_ano = {l.code for l in visible_launches if ano_do_codigo(l.code) == ano_sel}
+    _no_ano |= {l.code for l in roda_no_ano(visible_launches, ano_sel) if ano_do_codigo(l.code) is None}  # sem ano no código
     launch_groups: list[dict] = []
     grouped_launches = sorted(
         visible_launches,

@@ -470,6 +470,9 @@ relacionados:
 >
 > **Token do GA4 com escopo de edição — `GA4_EDIT_REFRESH_TOKEN` (2026-12-02)**
 >
+>
+> **Vendas e ROAS por criativo no /perpetuo (2026-12-02)**
+>
 
 <!-- SUMARIO:FIM -->
 
@@ -3089,3 +3092,7 @@ O `/empresa` (`frontend/db_readers/empresa.py::_tmb_ano`) agora multiplica o tic
 `python etl/get_ga4_token.py --editar` gera um refresh token com `analytics.edit` + `analytics.readonly` (Admin API: eventos-chave, dimensões personalizadas, fluxos de dados) e grava em `GA4_EDIT_REFRESH_TOKEN`. Mesmo padrão do `GTM_EDIT_REFRESH_TOKEN`: token de edição separado, só no `.env` local, para ajuste pontual. O ETL e o painel continuam no `GA4_REFRESH_TOKEN`, só leitura — o token de edição não vai pro Easypanel. O readonly vai junto porque a Data API (relatórios) não aceita o `analytics.edit` sozinho. Gerado em 02/12/26, com acesso às 9 propriedades das contas "Mateus Andrade", "Mateus Andrade 1" e "GA4 - Brabo Concursos"; a Admin API já está ativa no projeto do client OAuth do Google Ads. Editar só funciona onde a conta autorizada é Editor/Administrador na propriedade.
 
 Na mesma verificação, `YOUTUBE_REFRESH_TOKEN` (PBB/Felipe) e `YOUTUBE_REFRESH_TOKEN_PI` (Mateus) voltaram `invalid_grant` com os dois client JSON de `youtube/` — revogados/expirados; refazer com `python etl/get_youtube_token.py` logado no canal de cada um, e atualizar `.env` e Easypanel.
+
+## Vendas e ROAS por criativo no /perpetuo (2026-12-02)
+
+As tabelas "Criativos" (Meta e Google) de `/perpetuo` ganharam as colunas **Vendas** e **ROAS** (`frontend/db_readers/perpetuo.py::_vendas_por_ad` e `_anexar_vendas`). A venda só é atribuída ao anúncio quando chega da Hotmart com o código do AD em `codigo_src` (ou `codigo_sck`), nas duas contas (Aprovasim e Brabo Editora), uma vez por transação. **Hoje nenhuma venda do perpétuo chega assim** (conferido em 02/12/26: `codigo_src` vazio ou `(none)` em todas, na Aprovasim e na Editora, no ano inteiro), então as colunas mostram "—" e a página avisa isso; elas se preenchem sozinhas quando os links de checkout dos anúncios de compra passarem `?src=ADxxx` (ação de ad-ops, ver `ACOMPANHAMENTO_PERPETUO_MEQ.md`). O código do AD é a chave comum entre Meta e Google: se o mesmo código roda nas duas plataformas, as duas linhas mostram a venda do AD (`compartilhado`) e o ROAS usa o gasto somado das duas. `vendas_atribuidas` passa a ser `True` quando há ao menos uma venda atribuída. Os cartões do topo seguem sendo teto (venda do produto, não do anúncio).

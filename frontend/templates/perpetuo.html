@@ -319,6 +319,9 @@
     </div>
     {% endif %}
 
+    {% if (perpetuo.criativos_meta or perpetuo.criativos_google) and not perpetuo.vendas_atribuidas %}
+    <div class="note info">Vendas e ROAS por criativo aparecem quando a venda chega da Hotmart com o código do AD no <strong>src</strong> do checkout (<code>?src=AD037</code>). Hoje nenhuma venda do perpétuo chega assim, então as colunas ficam em "—": a venda do produto está nos cartões acima e é teto, não venda do anúncio.</div>
+    {% endif %}
     {% if perpetuo.criativos_meta %}
     <div class="section">
       <div class="section-title"><i class="ti ti-palette"></i> Criativos {{ plat_badge("Meta") }}</div>
@@ -337,6 +340,8 @@
               <th class="th-num">Hook rate</th>
               <th class="th-num">Hold rate</th>
               <th class="th-num">Custo/ThruPlay</th>
+              <th class="th-num" title="Vendas atribuídas ao AD pelo src do checkout">Vendas</th>
+              <th class="th-num">ROAS</th>
             </tr>
           </thead>
           <tbody>
@@ -353,6 +358,8 @@
               <td class="numero">{{ c.hook_rate }}%</td>
               <td class="numero">{{ c.hold_rate }}%</td>
               <td class="numero">{{ c.custo_por_thruplay | brl if c.custo_por_thruplay is not none else "—" }}</td>
+              <td class="numero" {% if c.compartilhado %}title="Mesmo AD nas duas plataformas: a venda não diz de qual veio"{% endif %}>{{ c.vendas | num if c.vendas is not none else "—" }}</td>
+              <td class="numero">{{ (c.roas | num(2) ~ "x") if c.roas is not none else "—" }}</td>
             </tr>
             {% endfor %}
           </tbody>
@@ -377,6 +384,8 @@
               <th class="th-num">Viu 100%</th>
               <th class="th-num">Completion rate</th>
               <th class="th-num">CPV</th>
+              <th class="th-num" title="Vendas atribuídas ao AD pelo src do checkout">Vendas</th>
+              <th class="th-num">ROAS</th>
             </tr>
           </thead>
           <tbody>
@@ -391,6 +400,8 @@
               <td class="numero">{{ c.views_100 | num }}</td>
               <td class="numero">{{ c.completion_rate }}%</td>
               <td class="numero">{{ c.cpv | brl if c.cpv is not none else "—" }}</td>
+              <td class="numero" {% if c.compartilhado %}title="Mesmo AD nas duas plataformas: a venda não diz de qual veio"{% endif %}>{{ c.vendas | num if c.vendas is not none else "—" }}</td>
+              <td class="numero">{{ (c.roas | num(2) ~ "x") if c.roas is not none else "—" }}</td>
             </tr>
             {% endfor %}
           </tbody>

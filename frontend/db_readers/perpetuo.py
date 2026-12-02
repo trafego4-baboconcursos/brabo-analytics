@@ -366,6 +366,69 @@ def _google_totals(rows) -> dict:
     }
 
 
+def _vendas_por_ad(produtos: list[str], start: date, end: date, produtos_editora: list[str] | None = None) -> dict[str, dict]:
+    """Venda ATRIBUÍDA ao anúncio: só a que chega da Hotmart com o código do AD em `codigo_src` (ou `codigo_sck`).
+
+    Os anúncios do perpétuo ainda não passam `?src=` no link de checkout (100% das vendas chegam sem código), então
+    hoje isto devolve vazio e as colunas Vendas/ROAS da tabela de criativos ficam em "—". Quando o `src=ADxxx` passar
+    a vir, a venda aparece sozinha. Soma as duas contas (Aprovasim e Brabo Editora) e uma venda por transação.
+    """
+    out: dict[str, dict] = {}
+    if not produtos and not produtos_editora:
+        return out
+    data_sql = _hm_data_sql("data_da_transacao")
+    base = ("SELECT codigo_da_transacao, codigo_src, codigo_sck, " + _VALOR_LIQUIDO_SQL + " AS valor FROM @TABELA@ "
+            "WHERE codigo_do_produto = ANY(:ids) AND status_da_transacao = ANY(:ok)@EXTRA@ "
+            "AND (NULLIF(codigo_src,'') IS NOT NULL OR NULLIF(codigo_sck,'') IS NOT NULL) "
+            "AND " + data_sql + " BETWEEN :start AND :end")
+    ok = list(_HOTMART_STATUS_APROVADO)
+    vistas: set[str] = set()
+    try:
+        with _get_users_engine().connect() as conn:
+            consultas = []
+            if produtos:
+                consultas.append((base.replace("@TABELA@", "hotmart_clean_oficial").replace("@EXTRA@", ""), produtos, {}))
+            if produtos_editora:
+                consultas.append((base.replace("@TABELA@", "hotmart_editora_clean_oficial").replace("@EXTRA@", " AND produtor_a = :produtor"),
+                                  produtos_editora, {"produtor": PRODUTOR_EDITORA}))
+            for sql, ids, extra in consultas:
+                for cod_tx, src, sck, valor in conn.execute(
+                        text(sql), {"ids": ids, "ok": ok, "start": start, "end": end, **extra}).fetchall():
+                    code = _extract_ad_code(src or "") or _extract_ad_code(sck or "")
+                    if not code or cod_tx in vistas:
+                        continue
+                    vistas.add(cod_tx)
+                    d = out.setdefault(code, {"vendas": 0, "receita": 0.0})
+                    d["vendas"] += 1
+                    d["receita"] += float(valor or 0.0)
+    except Exception:
+        logger.exception("read_perpetuo: falha ao ler vendas atribuídas por anúncio")
+        return {}
+    return out
+
+
+def _anexar_vendas(meta: list[dict], google: list[dict], por_ad: dict[str, dict]) -> None:
+    """Põe `vendas`, `receita` e `roas` em cada linha de criativo (None = sem venda atribuída a esse AD).
+
+    O código do AD é a chave comum entre Meta e Google: se o mesmo código roda nas duas plataformas, a venda vem
+    sem dizer de qual, então as duas linhas mostram a venda do AD (`compartilhado`) e o ROAS usa o gasto somado."""
+    gasto = {}
+    for d in meta:
+        gasto[d["ad_code"]] = gasto.get(d["ad_code"], 0.0) + d["spend"]
+    for d in google:
+        gasto[d["ad_code"]] = gasto.get(d["ad_code"], 0.0) + d["cost"]
+    codigos_meta = {d["ad_code"] for d in meta}
+    codigos_google = {d["ad_code"] for d in google}
+    for linhas, outra in ((meta, codigos_google), (google, codigos_meta)):
+        for d in linhas:
+            v = por_ad.get(d["ad_code"])
+            d["vendas"] = v["vendas"] if v else None
+            d["receita"] = round(v["receita"], 2) if v else None
+            g = gasto.get(d["ad_code"], 0.0)
+            d["roas"] = round(v["receita"] / g, 2) if v and g else None
+            d["compartilhado"] = bool(v) and d["ad_code"] in outra
+
+
 def _meta_criativos(rows) -> list[dict]:
     by_ad: dict[str, dict] = {}
     for r in rows:
@@ -463,6 +526,10 @@ def read_perpetuo(vertical: str, days: int = 30, compare: bool = False, inicio=N
 
     meta_totals = _meta_totals(meta_rows)
     google_totals = _google_totals(google_rows)
+    criativos_meta = _meta_criativos(meta_rows)
+    criativos_google = _google_criativos(google_rows)
+    por_ad = _vendas_por_ad(info.get("hotmart") or [], start, end, info.get("hotmart_editora"))
+    _anexar_vendas(criativos_meta, criativos_google, por_ad)
     vendas = _vendas(info.get("hotmart") or [], start, end, info.get("hotmart_editora"))
     investimento_total = meta_totals["spend"] + google_totals["cost"]
     leads_total = meta_totals["leads"] + google_totals["conversions"]
@@ -489,14 +556,14 @@ def read_perpetuo(vertical: str, days: int = 30, compare: bool = False, inicio=N
         "receita": round(vendas["receita"], 2),
         "cpa": round(investimento_total / vendas["vendas"], 2) if vendas["vendas"] else None,
         "roas": round(vendas["receita"] / investimento_total, 2) if investimento_total else None,
-        "vendas_atribuidas": False,
+        "vendas_atribuidas": bool(por_ad),
         "quebra_vendas": _quebra_vendas(info.get("hotmart") or [], start, end, info.get("hotmart_editora")),
         "serie_diaria": _serie_diaria(
             start, end,
             _vendas_por_dia(info.get("hotmart") or [], start, end, info.get("hotmart_editora")),
             meta_rows, google_rows),
-        "criativos_meta": _meta_criativos(meta_rows),
-        "criativos_google": _google_criativos(google_rows),
+        "criativos_meta": criativos_meta,
+        "criativos_google": criativos_google,
         "publico_meta": _meta_publico(meta_rows),
         "publico_google": _google_publico(google_aud_rows),
     }

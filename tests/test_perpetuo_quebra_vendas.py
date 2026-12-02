@@ -68,3 +68,21 @@ def test_cobranca_repetida_conta_no_canal_mas_fica_fora_do_preco():
 def test_sem_vendas_devolve_zeros():
     q = classificar_vendas([], {}, {})
     assert q["total"]["vendas"] == 0 and q["vendedores"] == [] and q["descontos"] == []
+
+
+def test_vendas_por_criativo_anexa_venda_e_roas_pelo_codigo_do_ad():
+    from frontend.db_readers.perpetuo import _anexar_vendas
+    meta = [{"ad_code": "AD037", "spend": 100.0}, {"ad_code": "AD051", "spend": 50.0}]
+    google = [{"ad_code": "AD037", "cost": 100.0}, {"ad_code": "AD090", "cost": 10.0}]
+    _anexar_vendas(meta, google, {"AD037": {"vendas": 2, "receita": 400.0}})
+    assert (meta[0]["vendas"], meta[0]["roas"], meta[0]["compartilhado"]) == (2, 2.0, True)   # gasto somado das duas plataformas
+    assert (google[0]["vendas"], google[0]["roas"]) == (2, 2.0)
+    assert meta[1]["vendas"] is None and meta[1]["roas"] is None and not meta[1]["compartilhado"]
+    assert google[1]["vendas"] is None
+
+
+def test_sem_venda_atribuida_nenhuma_linha_ganha_venda_nem_roas():
+    from frontend.db_readers.perpetuo import _anexar_vendas
+    meta = [{"ad_code": "AD037", "spend": 100.0}]
+    _anexar_vendas(meta, [], {})
+    assert meta[0]["vendas"] is None and meta[0]["roas"] is None

@@ -106,6 +106,10 @@ def extrair_copy(creative: dict) -> list[dict]:
             add(campo, item.get("text"), i)
     for i, cta in enumerate(feed.get("call_to_action_types") or [], start=1):
         add("cta", cta, i)
+    # o link do criativo dinamico tambem fica no feed; sem ele, o anuncio some
+    # da tabela "venda por versao de LP" do debriefing (PI-NOV-26: R$ 159 mil)
+    for i, url in enumerate(feed.get("link_urls") or [], start=1):
+        add("link", url.get("website_url"), i)
 
     vistos, unicos = set(), []
     for item in saida:

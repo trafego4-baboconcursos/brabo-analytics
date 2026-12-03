@@ -2,7 +2,7 @@
 titulo: "Arquitetura do Brabo Analytics — 2026-11-03"
 area: sistema
 status: vigente
-atualizado: 2026-12-02
+atualizado: 2026-12-03
 responde:
   - "como gerar token do ga4 com permissao de edicao"
   - "onde fica o monitor de boas-vindas no dia de abertura do carrinho"
@@ -1280,6 +1280,8 @@ venda → lead (e-mail/telefone) → utm_term (ADxxx) → ad_copy_textos.campo='
 ### Limites conhecidos
 
 `ad_copy_textos` guarda o link **atual** do anúncio, sem histórico: LP trocada no meio do voo faz o período anterior aparecer com a página nova. E só existe link para lançamento em que os ETLs de copy rodaram. Fechar 100% (incluindo orgânico e e-mail, que não têm `ADxxx`) exige marcação nascida na própria LP — plano em [[PLANO_VERSAO_LANDING_PAGE]].
+
+**Criativo dinâmico (2026-12-03):** em anúncio Meta com `asset_feed_spec` o link fica em `asset_feed_spec.link_urls[].website_url`, não em `object_story_spec`. Até esta data `etl_copy_meta.py` não lia esse campo, e esses anúncios caíam em "sem link" (PI-NOV-26: 9 anúncios, R$ 159 mil, 20% da verba de captação). Agora o link entra com `ordem` 1..N, uma por variação. Lançamentos antigos só ganham o link se o ETL de copy rodar de novo para eles.
 
 ## Legendas dos criativos — `ad_transcricoes` (2026-09-17)
 

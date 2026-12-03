@@ -84,6 +84,7 @@ SELECT
   metrics.clicks,
   metrics.cost_micros,
   metrics.conversions,
+  metrics.conversions_value,
   metrics.video_trueview_views,
   metrics.video_quartile_p25_rate,
   metrics.video_quartile_p50_rate,
@@ -107,6 +108,7 @@ SELECT
   metrics.clicks,
   metrics.cost_micros,
   metrics.conversions,
+  metrics.conversions_value,
   segments.date
 FROM asset_group
 WHERE campaign.advertising_channel_type = 'PERFORMANCE_MAX'
@@ -421,6 +423,7 @@ def build_df_from_pmax_api(rows: list[dict]) -> pd.DataFrame:
             "clicks":          int(met.get("clicks", 0)),
             "cost":            round(int(met.get("costMicros", 0)) / 1_000_000, 2),
             "conversions":     float(met.get("conversions", 0)),
+            "conversions_value": float(met.get("conversionsValue", 0) or 0),
             "video_views":     0,
             "video_views_25":  0,
             "video_views_50":  0,
@@ -628,6 +631,7 @@ def build_df_from_api(rows: list[dict]) -> pd.DataFrame:
             "clicks":         int(met.get("clicks", 0)),
             "cost":           cost,
             "conversions":    float(met.get("conversions", 0)),
+            "conversions_value": float(met.get("conversionsValue", 0) or 0),   # 03/12/26: valor das conversões (ROAS do /perpetuo)
             "video_views":     video_views,
             "video_views_25":  round(imp * q25),
             "video_views_50":  round(imp * q50),

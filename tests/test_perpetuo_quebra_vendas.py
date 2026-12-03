@@ -70,19 +70,27 @@ def test_sem_vendas_devolve_zeros():
     assert q["total"]["vendas"] == 0 and q["vendedores"] == [] and q["descontos"] == []
 
 
-def test_vendas_por_criativo_anexa_venda_e_roas_pelo_codigo_do_ad():
-    from frontend.db_readers.perpetuo import _anexar_vendas
-    meta = [{"ad_code": "AD037", "spend": 100.0}, {"ad_code": "AD051", "spend": 50.0}]
-    google = [{"ad_code": "AD037", "cost": 100.0}, {"ad_code": "AD090", "cost": 10.0}]
-    _anexar_vendas(meta, google, {"AD037": {"vendas": 2, "receita": 400.0}})
-    assert (meta[0]["vendas"], meta[0]["roas"], meta[0]["compartilhado"]) == (2, 2.0, True)   # gasto somado das duas plataformas
-    assert (google[0]["vendas"], google[0]["roas"]) == (2, 2.0)
-    assert meta[1]["vendas"] is None and meta[1]["roas"] is None and not meta[1]["compartilhado"]
-    assert google[1]["vendas"] is None
+def test_criativos_meta_somam_compras_e_roas_da_plataforma():
+    from types import SimpleNamespace as R
+    from frontend.db_readers.perpetuo import _meta_criativos
+    def linha(ad, spend, compras, valor):
+        return R(ad_name=ad, spend=spend, impressions=100, video_views_3s=10, video_thruplays=5, video_views_50=3,
+                 video_views_100=1, purchases=compras, purchase_value=valor)
+    out = {d["ad_code"]: d for d in _meta_criativos([
+        linha("AD037 - a", 100.0, 2, 400.0), linha("AD037 - a", 100.0, 1, 100.0),   # dois dias do mesmo AD
+        linha("AD051 - b", 50.0, None, None),                                          # linha antiga, não coletada
+        linha("AD052 - c", 50.0, 0, 0)])}                                              # coletada, sem compra
+    assert (out["AD037"]["compras"], out["AD037"]["valor_compras"], out["AD037"]["roas"]) == (3, 500.0, 2.5)
+    assert out["AD051"]["compras"] is None and out["AD051"]["roas"] is None
+    assert (out["AD052"]["compras"], out["AD052"]["roas"]) == (0, 0.0)
 
 
-def test_sem_venda_atribuida_nenhuma_linha_ganha_venda_nem_roas():
-    from frontend.db_readers.perpetuo import _anexar_vendas
-    meta = [{"ad_code": "AD037", "spend": 100.0}]
-    _anexar_vendas(meta, [], {})
-    assert meta[0]["vendas"] is None and meta[0]["roas"] is None
+def test_criativos_google_somam_conversoes_e_valor():
+    from types import SimpleNamespace as R
+    from frontend.db_readers.perpetuo import _google_criativos
+    def linha(ad, cost, conv, valor):
+        return R(ad_name=ad, cost=cost, impressions=100, video_views=10, video_views_50=3, video_views_100=1,
+                 conversions=conv, conversions_value=valor)
+    out = {d["ad_code"]: d for d in _google_criativos([linha("AD090 - x", 200.0, 5, 900.0), linha("AD091 - y", 10.0, 0, None)])}
+    assert (out["AD090"]["compras"], out["AD090"]["valor_compras"], out["AD090"]["roas"]) == (5.0, 900.0, 4.5)
+    assert out["AD091"]["compras"] is None and out["AD091"]["roas"] is None

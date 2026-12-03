@@ -105,7 +105,7 @@ def fetch_insights(since: str, until: str, account_ids: list[str] | None = None)
         params = {
             "access_token":  token,
             "fields":        "ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,"
-                             "impressions,clicks,spend,actions,outbound_clicks,"
+                             "impressions,clicks,spend,actions,action_values,outbound_clicks,"
                              "video_p25_watched_actions,video_p50_watched_actions,"
                              "video_p75_watched_actions,video_p100_watched_actions,"
                              "video_thruplay_watched_actions,"
@@ -160,6 +160,14 @@ def _action_value(actions: list, action_type: str) -> int:
     return 0
 
 
+def _action_float(actions: list, action_type: str) -> float:
+    """Valor (R$) de um action_type em `action_values`; 0.0 se o anúncio não teve esse evento."""
+    for a in (actions or []):
+        if a.get("action_type") == action_type:
+            return float(a.get("value", 0) or 0)
+    return 0.0
+
+
 def _action_list_float(action_list: list) -> float:
     if not action_list or not isinstance(action_list, list):
         return 0.0
@@ -212,6 +220,10 @@ def build_df_from_api(rows: list[dict]) -> pd.DataFrame:
             "post_comments":    _action_value(r.get("actions"), "comment"),
             "post_shares":      _action_value(r.get("actions"), "post"),
             "post_saves":       _action_value(r.get("actions"), "onsite_conversion.post_save"),
+            # 03/12/26: compras que o PIXEL atribui ao anúncio (`purchase` em actions/action_values). É a leitura do Meta,
+            # não a venda da Hotmart — usada no /perpetuo, onde a venda não chega com o código do AD (sem ?src=).
+            "purchases":        _action_value(r.get("actions"), "purchase"),
+            "purchase_value":   _action_float(r.get("action_values"), "purchase"),
         })
     return pd.DataFrame(records)
 

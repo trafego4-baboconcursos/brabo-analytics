@@ -471,7 +471,7 @@ relacionados:
 > **Token do GA4 com escopo de edição — `GA4_EDIT_REFRESH_TOKEN` (2026-12-02)**
 >
 >
-> **Vendas e ROAS por criativo no /perpetuo (2026-12-02)**
+> **Compras e ROAS por criativo no /perpetuo (2026-12-03)**
 >
 
 <!-- SUMARIO:FIM -->
@@ -3093,6 +3093,8 @@ O `/empresa` (`frontend/db_readers/empresa.py::_tmb_ano`) agora multiplica o tic
 
 Na mesma verificação, `YOUTUBE_REFRESH_TOKEN` (PBB/Felipe) e `YOUTUBE_REFRESH_TOKEN_PI` (Mateus) voltaram `invalid_grant` com os dois client JSON de `youtube/` — revogados/expirados; refazer com `python etl/get_youtube_token.py` logado no canal de cada um, e atualizar `.env` e Easypanel.
 
-## Vendas e ROAS por criativo no /perpetuo (2026-12-02)
+## Compras e ROAS por criativo no /perpetuo (2026-12-03)
 
-As tabelas "Criativos" (Meta e Google) de `/perpetuo` ganharam as colunas **Vendas** e **ROAS** (`frontend/db_readers/perpetuo.py::_vendas_por_ad` e `_anexar_vendas`). A venda só é atribuída ao anúncio quando chega da Hotmart com o código do AD em `codigo_src` (ou `codigo_sck`), nas duas contas (Aprovasim e Brabo Editora), uma vez por transação. **Hoje nenhuma venda do perpétuo chega assim** (conferido em 02/12/26: `codigo_src` vazio ou `(none)` em todas, na Aprovasim e na Editora, no ano inteiro), então as colunas mostram "—" e a página avisa isso; elas se preenchem sozinhas quando os links de checkout dos anúncios de compra passarem `?src=ADxxx` (ação de ad-ops, ver `ACOMPANHAMENTO_PERPETUO_MEQ.md`). O código do AD é a chave comum entre Meta e Google: se o mesmo código roda nas duas plataformas, as duas linhas mostram a venda do AD (`compartilhado`) e o ROAS usa o gasto somado das duas. `vendas_atribuidas` passa a ser `True` quando há ao menos uma venda atribuída. Os cartões do topo seguem sendo teto (venda do produto, não do anúncio).
+As tabelas "Criativos" (Meta e Google) de `/perpetuo` mostram **Compras, Valor e ROAS** como as plataformas os atribuem, porque a venda da Hotmart do perpétuo **não chega com o código do AD**: `codigo_src` e `codigo_sck` vazios ou `(none)` em 100% das vendas (conferido em 02–03/12/26, Aprovasim e Brabo Editora, também na `hotmart_oficial` bruta). Uma tentativa de atribuir pela Hotmart (`?src=ADxxx`) foi feita em 02/12 e retirada: sem `src` ela não achava nada. **Meta:** `meta_ads_daily.purchases` e `purchase_value`, coletados pelo `etl_meta_ads.py` (`actions`/`action_values`, tipo `purchase`, compra do pixel). **Google:** `google_ads_daily.conversions` (já existia) e `conversions_value` (`metrics.conversions_value` nas consultas `GAQL` e `GAQL_PMAX`). Colunas novas em `etl/schema.sql`, nullable e sem default de propósito: NULL = não coletado (linha anterior a 03/12/26), 0 = coletado sem compra; o leitor mostra "—" para NULL. O ETL grava as colunas para todos os lançamentos, mas só o `/perpetuo` as usa. O backfill de novembro foi rodado só para os códigos `PERPETUO-*` (`etl_meta_ads.py --since 2026-11-01 --launch-code PERPETUO-...`).
+
+**Leitura:** é a janela de atribuição da plataforma, não a venda do produto: pode contar compra que veio de e-mail, régua ou CS, e não bate com os cartões do topo (venda da Hotmart, teto). A página avisa isso. No Google o valor depende da ação de conversão da conta estar marcada como compra com valor. Se um dia o `?src=ADxxx` passar a vir no checkout, a venda por AD pela Hotmart pode ser somada (`codigo_src` da `hotmart_clean_oficial`).

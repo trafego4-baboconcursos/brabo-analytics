@@ -1541,3 +1541,9 @@ CREATE TABLE IF NOT EXISTS publicos_tamanho_diario (
     tamanho     BIGINT,
     PRIMARY KEY (plataforma, conta, publico_id, data)
 );
+
+-- 03/12/26 — compras e valor de compra que cada plataforma atribui ao anúncio (usados no /perpetuo, onde a venda da
+-- Hotmart não chega com o código do AD). SEM DEFAULT: linha antiga fica NULL (= não coletado), diferente de 0.
+ALTER TABLE meta_ads_daily ADD COLUMN IF NOT EXISTS purchases INTEGER;
+ALTER TABLE meta_ads_daily ADD COLUMN IF NOT EXISTS purchase_value NUMERIC(14,2);
+ALTER TABLE google_ads_daily ADD COLUMN IF NOT EXISTS conversions_value NUMERIC(14,2);

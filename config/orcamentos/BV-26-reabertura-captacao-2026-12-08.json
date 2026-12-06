@@ -1,0 +1,42 @@
+{
+  "lancamento": "BV-26",
+  "descricao": "Reabertura da Base Forte, terça 08/12: volta a R$ 800/dia de captação (ORCAMENTO_BV-26 §8, coluna ter→qui), para não repetir os R$ 6.000 de segunda. Valores provisórios: o usuário decide se ajusta por causa da verba de lembrete e de carrinho (MUDANCAS_BV-26 item 381).",
+  "aplicar_em": "2026-12-08",
+  "campanhas": [
+    {
+      "plataforma": "meta",
+      "id": "120249228965930014",
+      "nome": "[MA][captação][base forte][reabertura][frio][reels][BV-26][04.12.26]",
+      "valor": 300,
+      "conta": ""
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249228964930014",
+      "nome": "[MA][captação][base forte][reabertura][quente][reels][BV-26][04.12.26]",
+      "valor": 250,
+      "conta": ""
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249228966670014",
+      "nome": "[MA][captação][base forte][reabertura][frio][imagem][BV-26][04.12.26]",
+      "valor": 50,
+      "conta": ""
+    },
+    {
+      "plataforma": "google",
+      "id": "24599785915",
+      "nome": "[GA][captação][base forte][reabertura][quente][shorts][BV-26][04.12.26]",
+      "valor": 150,
+      "conta": "6482320788"
+    },
+    {
+      "plataforma": "google",
+      "id": "24593586614",
+      "nome": "[GA][captação][base forte][reabertura][frio][shorts][BV-26][04.12.26]",
+      "valor": 50,
+      "conta": "6482320788"
+    }
+  ]
+}

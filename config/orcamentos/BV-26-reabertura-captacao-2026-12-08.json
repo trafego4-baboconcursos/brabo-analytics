@@ -1,20 +1,13 @@
 {
   "lancamento": "BV-26",
-  "descricao": "Reabertura da Base Forte, terça 08/12: volta a R$ 800/dia de captação (ORCAMENTO_BV-26 §8, coluna ter→qui), para não repetir os R$ 6.000 de segunda. Valores provisórios: o usuário decide se ajusta por causa da verba de lembrete e de carrinho (MUDANCAS_BV-26 item 381).",
+  "descricao": "Reabertura da Base Forte, terça 08/12: R$ 700/dia de captação, total da reabertura fechado em R$ 15 mil até quinta (MUDANCAS_BV-26 itens 386 e 387). Aplicado à mão às 00h25 depois do job: frio reels 400, Google quente 200, frio imagem 50, Google frio 50; quente reels pausada (saturada, R$ 27,72 por lead em 07/12). Este arquivo espelha o que está no ar, para uma nova execução do job não desfazer.",
   "aplicar_em": "2026-12-08",
   "campanhas": [
     {
       "plataforma": "meta",
       "id": "120249228965930014",
       "nome": "[MA][captação][base forte][reabertura][frio][reels][BV-26][04.12.26]",
-      "valor": 300,
-      "conta": ""
-    },
-    {
-      "plataforma": "meta",
-      "id": "120249228964930014",
-      "nome": "[MA][captação][base forte][reabertura][quente][reels][BV-26][04.12.26]",
-      "valor": 250,
+      "valor": 400,
       "conta": ""
     },
     {
@@ -28,7 +21,7 @@
       "plataforma": "google",
       "id": "24599785915",
       "nome": "[GA][captação][base forte][reabertura][quente][shorts][BV-26][04.12.26]",
-      "valor": 150,
+      "valor": 200,
       "conta": "6482320788"
     },
     {

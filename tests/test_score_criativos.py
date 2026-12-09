@@ -35,6 +35,27 @@ def test_notas_sem_nenhum_anuncio_com_30_leads_a():
     assert r["anuncios"]["AD1"]["nota"] is None and r["anuncios"]["AD1"]["motivo"] == "poucos_leads_a"
 
 
+def test_notas_por_plataforma_compara_cada_plataforma_com_ela_mesma():
+    """O lead A do Google compra 2–2,4× mais que o da Meta e a pesquisa não vê: comparar as duas na mesma mediana
+    pintava o Google inteiro de vermelho (PI-NOV-26). Cada plataforma tem a própria mediana."""
+    gasto = {"AD1": 3000.0, "AD2": 6000.0, "AD3": 7500.0, "AD4": 15000.0}
+    leads = {"AD1": 60, "AD2": 40, "AD3": 50, "AD4": 50}
+    plat = {"AD1": "meta", "AD2": "meta", "AD3": "google", "AD4": "google"}
+    r = sc.notas_por_plataforma(gasto, leads, plat)
+    assert r["medianas"] == {"meta": 100.0, "google": 225.0}
+    a = r["anuncios"]
+    assert (a["AD1"]["nota"], a["AD2"]["nota"], a["AD3"]["nota"], a["AD4"]["nota"]) == (93, 25, 75, 32)
+    assert a["AD3"]["mediana"] == 225.0 and a["AD3"]["plataforma"] == "google"
+
+
+def test_plataforma_por_anuncio_pelo_maior_gasto():
+    from types import SimpleNamespace
+    meta = SimpleNamespace(captacao_por_ad=[{"ad_code": "ad1", "gasto": 10}, {"ad_code": "AD2", "gasto": 5}])
+    google = SimpleNamespace(anuncios_por_ad=[{"ad_code": "AD2", "gasto": 50}])
+    assert sc.plataforma_por_anuncio(meta, google) == {"AD1": "meta", "AD2": "google"}
+    assert sc.plataforma_por_anuncio(None, None) == {}
+
+
 # ── Tarefa 2: leads A por anúncio e compradores num lugar só ──────────────────────────────────────────────────
 import pandas as pd
 
@@ -176,7 +197,7 @@ def test_rota_score_devolve_notas(client_trafego, monkeypatch):
     r = client_trafego.get("/criativos/score?launch_code=PES-NOV-26")
     assert r.status_code == 200
     j = r.json()
-    assert j["pontuavel"] is True and j["mediana"] == 60.0 and j["anuncios"]["AD1"]["nota"] == 50
+    assert j["pontuavel"] is True and j["anuncios"]["AD1"]["mediana"] == 60.0 and j["anuncios"]["AD1"]["nota"] == 50
 
 
 def test_rota_score_sem_pesquisa_pontuavel(client_trafego, monkeypatch):

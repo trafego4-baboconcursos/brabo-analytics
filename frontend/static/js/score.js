@@ -34,7 +34,8 @@
     s.className = 'cs-nota' + (item.nota < 25 ? ' cs-ruim' : (item.nota > 75 ? ' cs-bom' : ''));
     s.textContent = String(item.nota);
     var custo = (item.custo_a === null || item.custo_a === undefined) ? '—' : brl(item.custo_a);
-    s.title = 'custo por lead A ' + custo + ' · ' + (item.leads_a || 0) + ' leads A';
+    s.title = 'custo por lead A ' + custo + ' · ' + (item.leads_a || 0) + ' leads A' +
+      (item.mediana ? ' · mediana da plataforma ' + brl(item.mediana) : '');
     td.textContent = '';
     td.appendChild(s);
   }

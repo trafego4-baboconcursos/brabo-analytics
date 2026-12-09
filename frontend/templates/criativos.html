@@ -206,7 +206,7 @@
       <div class="note">
         O ranking remove temperatura e bucket porque o mesmo AD pode rodar em várias campanhas. Cada linha soma todas as ocorrências do código do anúncio em captação.
         A coluna de vendas mostra apenas vendas rastreadas por UTM; zero significa que não encontramos comprador atribuído a esse AD nas UTMs disponíveis.
-        Score (0–100): compara o custo por lead A do anúncio com a mediana do lançamento. 50 = na mediana; abaixo de 25 = lead caro para a qualidade (custo por lead A acima de 1,5× a mediana), vale rever o criativo; acima de 75 = lead bom pelo custo. Lead A = respondeu a pesquisa e ficou na metade de cima do score da pesquisa. Sem nota com menos de 30 leads A. Funciona durante a captação, antes de qualquer venda.
+        Score (0–100): compara o custo por lead A do anúncio com a mediana dos anúncios da mesma plataforma — Facebook (Meta) com Facebook, Google com Google. O Google não é comparado com o Facebook porque o lead A dele compra mais (2 a 2,4 vezes nos lançamentos de nov/26) e a pesquisa não mede isso; a divisão de verba entre plataformas se decide pelo CPA. 50 = na mediana; abaixo de 25 = lead caro para a qualidade (custo por lead A acima de 1,5× a mediana), vale rever o criativo; acima de 75 = lead bom pelo custo. Lead A = respondeu a pesquisa e ficou na metade de cima do score da pesquisa. Sem nota com menos de 30 leads A. Funciona durante a captação, antes de qualquer venda.
       </div>
 
       <div class="table-wrap funil-table-wrap">
@@ -221,7 +221,7 @@
               <th class="th-num">Investimento</th>
               <th class="th-num">Leads</th>
               <th class="th-num">CPL</th>
-              <th class="th-num" title="Nota de 0 a 100 do custo por lead A, comparado com a mediana do lançamento">Score</th>
+              <th class="th-num" title="Nota de 0 a 100 do custo por lead A, comparado com a mediana dos anúncios da mesma plataforma">Score</th>
               <th class="th-num">CTR</th>
               <th class="th-num">CPM</th>
               <th class="th-num">Vendas rastreadas</th>
@@ -317,7 +317,7 @@
               var s = document.createElement('span');
               s.className = 'cs-nota' + (a.nota < 25 ? ' cs-ruim' : (a.nota > 75 ? ' cs-bom' : ''));
               s.textContent = String(a.nota);
-              s.title = 'Leads A: ' + a.leads_a + ' · Custo por lead A: ' + brl(a.custo_a) + ' · Mediana: ' + brl(d.mediana);
+              s.title = 'Leads A: ' + a.leads_a + ' · Custo por lead A: ' + brl(a.custo_a) + ' · Mediana da plataforma: ' + brl(a.mediana);
               td.textContent = '';
               td.appendChild(s);
             });
@@ -330,7 +330,7 @@
     <div class="section">
       <div class="section-title" data-tag="Captação"><i class="ti ti-target-arrow"></i> Score por conjunto/grupo {{ plat_badge("Meta") }}{{ plat_badge("Google") }}</div>
       <div class="note">
-        Nota de 0 a 100 do custo por lead A de cada conjunto (Meta) ou grupo de anúncios (Google), comparado com a mediana dos conjuntos do lançamento. Só entra gasto de captação. Clique numa linha para ver os anúncios do conjunto: a nota do anúncio é comparada com todos os pares anúncio × conjunto do lançamento.
+        Nota de 0 a 100 do custo por lead A de cada conjunto (Meta) ou grupo de anúncios (Google), comparado com a mediana dos conjuntos da mesma plataforma (Facebook com Facebook, Google com Google). Só entra gasto de captação. Clique numa linha para ver os anúncios do conjunto: a nota do anúncio é comparada com todos os pares anúncio × conjunto da mesma plataforma no lançamento.
       </div>
       <div class="table-wrap funil-table-wrap">
         <table class="funil-table" id="sc-conjuntos" data-score-conjuntos-url="/criativos/score-conjuntos?launch_code={{ active_code }}" style="table-layout:fixed;width:100%;">
@@ -344,7 +344,7 @@
               <th data-nosort data-sc-col="gasto" class="th-num">Gasto</th>
               <th data-nosort data-sc-col="leads_a" class="th-num">Leads A</th>
               <th data-nosort data-sc-col="custo_a" class="th-num">Custo por lead A</th>
-              <th data-nosort data-sc-col="nota" class="th-num" title="Nota de 0 a 100 do custo por lead A, comparado com a mediana do lançamento">Score</th>
+              <th data-nosort data-sc-col="nota" class="th-num" title="Nota de 0 a 100 do custo por lead A, comparado com a mediana da mesma plataforma">Score</th>
             </tr>
           </thead>
           <tbody><tr><td colspan="6"><span class="cs-skel"></span></td></tr></tbody>

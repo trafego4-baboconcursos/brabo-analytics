@@ -14,7 +14,7 @@ def _montar(**kw):
 
 def test_nota_do_conjunto_usa_mediana_dos_conjuntos():
     r = _montar()
-    assert r["mediana_conjunto"] == 100
+    assert r["mediana_conjunto"]["meta"] == 100
     c = r["conjuntos"]
     assert c["meta:1"]["nota"] == 93
     assert c["meta:2"]["nota"] == 25
@@ -22,7 +22,16 @@ def test_nota_do_conjunto_usa_mediana_dos_conjuntos():
     assert c["google:9"]["motivo"] == "poucos_leads_a"
     assert c["meta:5"]["motivo"] == "sem_leads"
     assert c["meta:5"]["nota"] is None
-    assert c["meta:1"]["plataforma"] == "" and c["meta:1"]["nome"] == ""
+    assert c["meta:1"]["plataforma"] == "meta" and c["meta:1"]["nome"] == ""   # sem info: plataforma pelo prefixo
+
+
+def test_grupo_do_google_comparado_so_com_o_google():
+    r = _montar(gasto_grupo={"meta:1": 3000, "meta:2": 6000, "google:1": 7500, "google:2": 15000},
+                leads_grupo={"meta:1": 60, "meta:2": 40, "google:1": 50, "google:2": 50})
+    c = r["conjuntos"]
+    assert r["mediana_conjunto"] == {"meta": 100.0, "google": 225.0}
+    assert c["google:1"]["nota"] == 75 and c["google:1"]["mediana"] == 225.0   # na mediana única seria 50
+    assert c["meta:1"]["nota"] == 93
 
 
 def test_conjunto_carrega_info_do_grupo():
@@ -36,7 +45,7 @@ def test_par_usa_mediana_de_todos_os_pares():
         gasto_par={"meta:1|AD1": 4000, "meta:1|AD2": 2000, "meta:2|AD1": 6000, "meta:2|AD3": 3000,
                    "meta:zz|AD1": 10},
         leads_par={"meta:1|AD1": 60, "meta:1|AD2": 20, "meta:2|AD1": 40, "meta:2|AD3": 30})
-    assert r["mediana_par"] == 100
+    assert r["mediana_par"]["meta"] == 100
     a = r["conjuntos"]["meta:1"]["anuncios"]
     assert a["AD1"]["nota"] == 75
     assert a["AD1"]["gasto"] == 4000

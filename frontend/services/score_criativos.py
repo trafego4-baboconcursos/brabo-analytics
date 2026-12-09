@@ -63,6 +63,37 @@ def notas_por_anuncio(gasto_por_ad: dict[str, float], leads_a_por_ad: dict[str, 
     return {"mediana": mediana, "anuncios": anuncios}
 
 
+def notas_por_plataforma(gasto: dict[str, float], leads_a: dict[str, int], plataforma_de: dict[str, str]) -> dict:
+    """`notas_por_anuncio` com a mediana de cada plataforma: Facebook (Meta) comparado com Facebook, Google com Google.
+
+    Por quê: o lead A do Google compra 2,2–2,4× mais que o da Meta (PI-NOV-26 e PES-NOV-26) e a pesquisa não vê
+    isso. Na mediana única o Google, com CPL 3× maior, caía em bloco no vermelho mesmo com CPA igual ao da Meta.
+    Chave sem plataforma conhecida forma o próprio grupo (""). Cada item ganha `plataforma` e `mediana`."""
+    grupos: dict[str, list[str]] = {}
+    for k in gasto:
+        grupos.setdefault(plataforma_de.get(k) or "", []).append(k)
+    medianas: dict[str, float | None] = {}
+    anuncios: dict[str, dict] = {}
+    for plat, ks in grupos.items():
+        r = notas_por_anuncio({k: gasto[k] for k in ks}, {k: leads_a[k] for k in ks if k in leads_a})
+        medianas[plat] = r["mediana"]
+        for k, v in r["anuncios"].items():
+            anuncios[k] = {**v, "plataforma": plat, "mediana": r["mediana"]}
+    return {"medianas": medianas, "anuncios": anuncios}
+
+
+def plataforma_por_anuncio(meta, google) -> dict[str, str]:
+    """{ADxxx: "meta" | "google"} pela plataforma onde o anúncio mais gastou na captação."""
+    total: dict[str, dict[str, float]] = {}
+    for plat, itens in (("meta", getattr(meta, "captacao_por_ad", None)), ("google", getattr(google, "anuncios_por_ad", None))):
+        for item in itens or []:
+            code = str(item.get("ad_code") or "").upper()
+            if code:
+                d = total.setdefault(code, {})
+                d[plat] = d.get(plat, 0.0) + float(item.get("gasto") or 0)
+    return {code: max(d, key=d.get) for code, d in total.items()}
+
+
 def _utms_dos_respondentes(code: str, emails: list[str]) -> pd.DataFrame:
     """Uma linha por respondente que está na base de leads do lançamento: UTM e ADxxx do primeiro UTM visto que traz
     código de anúncio (None se nenhum traz). E-mail fora da base não aparece.

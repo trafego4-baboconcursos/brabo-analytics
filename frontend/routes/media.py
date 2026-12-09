@@ -112,7 +112,8 @@ async def criativos_score(request: Request, launch_code: str | None = None):
             _creative_overview, d["meta"], d["google"], d["vendas"], None, launch_code=launch.code
         )
         gasto = {r["ad_code"]: r["gasto"] for r in (ov or {}).get("rows", [])}
-        return JSONResponse({"pontuavel": True, **sc.notas_por_anuncio(gasto, leads_a)})
+        plataformas = sc.plataforma_por_anuncio(d["meta"], d["google"])
+        return JSONResponse({"pontuavel": True, **sc.notas_por_plataforma(gasto, leads_a, plataformas)})
     except Exception:
         logger.exception("Criativos: falha ao calcular o score por criativo")
         return JSONResponse({"erro": "falha ao calcular"}, status_code=500)

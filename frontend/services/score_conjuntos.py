@@ -2,7 +2,7 @@
 frontend/services/score_conjuntos.py — Nota 0–100 por conjunto/grupo, par anúncio×conjunto, público e segmento.
 
 Conta pura, sem banco. Reusa a régua de `score_criativos.notas_por_anuncio` (uma chamada por nível, cada nível com a
-própria mediana). Plano: docs/projetos/PLANO_SCORE_CONJUNTOS.md.
+própria mediana, e dentro do nível cada plataforma a sua). Plano: docs/projetos/PLANO_SCORE_CONJUNTOS.md.
 Chaves: conjunto/grupo "meta:<id>" / "google:<id>"; par "<chave do conjunto>|<ADxxx>".
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ import pandas as pd
 from sqlalchemy import text
 
 from frontend.db import _get_engine
-from frontend.services.score_criativos import notas_por_anuncio
+from frontend.services.score_criativos import notas_por_plataforma
 
 
 def somar_unidades(membros: dict[str, set[str]], gasto: dict[str, float],
@@ -26,16 +26,24 @@ def somar_unidades(membros: dict[str, set[str]], gasto: dict[str, float],
     return gasto_u, leads_u
 
 
-def _nivel(gasto: dict[str, float], leads: dict[str, int]) -> tuple[float | None, dict[str, dict]]:
-    """Notas de um nível, com o `gasto` de cada unidade junto."""
-    r = notas_por_anuncio(gasto, leads)
-    return r["mediana"], {k: {**v, "gasto": gasto[k]} for k, v in r["anuncios"].items()}
+def _plataforma_da_chave(chave: str) -> str:
+    """"meta:123", "google:9|AD1", "meta:<publico>" → plataforma do prefixo."""
+    return chave.split(":", 1)[0] if ":" in chave else ""
 
 
-def _nivel_somado(membros: dict[str, set[str]], gasto_grupo: dict[str, float],
-                  leads_grupo: dict[str, int]) -> tuple[float | None, dict[str, dict]]:
+def _nivel(gasto: dict[str, float], leads: dict[str, int],
+           plataforma: str | None = None) -> tuple[dict[str, float | None], dict[str, dict]]:
+    """Notas de um nível, com a mediana de cada plataforma e o `gasto` de cada unidade junto.
+    `plataforma` fixa a plataforma de todas as chaves (segmento = google, nome de conjunto = meta)."""
+    plat_de = {k: plataforma or _plataforma_da_chave(k) for k in gasto}
+    r = notas_por_plataforma(gasto, leads, plat_de)
+    return r["medianas"], {k: {**v, "gasto": gasto[k]} for k, v in r["anuncios"].items()}
+
+
+def _nivel_somado(membros: dict[str, set[str]], gasto_grupo: dict[str, float], leads_grupo: dict[str, int],
+                  plataforma: str | None = None) -> tuple[dict[str, float | None], dict[str, dict]]:
     gasto, leads = somar_unidades(membros, gasto_grupo, leads_grupo)
-    return _nivel(gasto, leads)
+    return _nivel(gasto, leads, plataforma)
 
 
 def montar_score(gasto_grupo: dict[str, float], leads_grupo: dict[str, int],
@@ -43,11 +51,12 @@ def montar_score(gasto_grupo: dict[str, float], leads_grupo: dict[str, int],
                  info_grupo: dict[str, dict], publicos: dict[str, set[str]],
                  segmentos: dict[str, set[str]], nomes_meta: dict[str, set[str]],
                  cobertura_leads_a: float | None) -> dict:
-    """Notas de todos os níveis. Cada nível tem a própria mediana (ver `notas_por_anuncio`)."""
+    """Notas de todos os níveis. Cada nível tem a própria mediana, e dentro dele cada plataforma a sua
+    (`notas_por_plataforma`): as medianas saem como {"meta": ..., "google": ...}."""
     mediana_conjunto, conjuntos = _nivel(gasto_grupo, leads_grupo)
     for chave, dados in conjuntos.items():
         info = info_grupo.get(chave) or {}
-        dados.update(plataforma=info.get("plataforma", ""), campanha=info.get("campanha", ""),
+        dados.update(plataforma=info.get("plataforma") or dados.get("plataforma", ""), campanha=info.get("campanha", ""),
                      nome=info.get("nome", ""), anuncios={})
 
     mediana_par, pares = _nivel(gasto_par, leads_par)
@@ -57,8 +66,8 @@ def montar_score(gasto_grupo: dict[str, float], leads_grupo: dict[str, int],
             conjuntos[grupo]["anuncios"][ad] = dados
 
     mediana_publico, pub = _nivel_somado(publicos, gasto_grupo, leads_grupo)
-    mediana_segmento, seg = _nivel_somado(segmentos, gasto_grupo, leads_grupo)
-    mediana_nome_meta, nomes = _nivel_somado(nomes_meta, gasto_grupo, leads_grupo)
+    mediana_segmento, seg = _nivel_somado(segmentos, gasto_grupo, leads_grupo, "google")
+    mediana_nome_meta, nomes = _nivel_somado(nomes_meta, gasto_grupo, leads_grupo, "meta")
 
     return {
         "mediana_conjunto": mediana_conjunto, "mediana_par": mediana_par,

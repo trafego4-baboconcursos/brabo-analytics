@@ -1,0 +1,115 @@
+{
+  "lancamento": "BV-26",
+  "descricao": "Reabertura da Base Forte: carrinho abre sexta 11/12 às 08h, e a captação do Facebook (Meta) para nesse horário (frio reels e frio imagem: campanha, conjuntos e anúncios ativos). Decisão do usuário em 09/12, MUDANCAS_BV-26 item 395. O Google quente 24599785915 é pausado à mão (o job não mexe no Google).",
+  "executar_em": "2026-12-11T08:00",
+  "acoes": [
+    {
+      "plataforma": "meta",
+      "id": "120249228965930014",
+      "nome": "[MA][captação][base forte][reabertura][frio][reels][BV-26][04.12.26]",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249228966330014",
+      "nome": "01 - Semelhante (BR, 1% a 3%) - Compradores Black 26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249228966020014",
+      "nome": "00 - Interesses em Direito e Estudos",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236570700014",
+      "nome": "ADC-MA63 - Concurso 2027 - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236575030014",
+      "nome": "ADC-IV44 - BF esse ano - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236568030014",
+      "nome": "ADC-MA59 - Convite Leads - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236572480014",
+      "nome": "ADC-MA59 - Convite Leads - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236576250014",
+      "nome": "ADC-MA63 - Concurso 2027 - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236569900014",
+      "nome": "ADC-IV44 - BF esse ano - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249228966670014",
+      "nome": "[MA][captação][base forte][reabertura][frio][imagem][BV-26][04.12.26]",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249228967100014",
+      "nome": "01 - Semelhante (BR, 1% a 3%) - Compradores Black 26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249228966750014",
+      "nome": "00 - Interesses em Direito e Estudos",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236588530014",
+      "nome": "ADC-TR61 - Seus estudos no ritmo - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236585730014",
+      "nome": "ADC-TR60 - Base Forte voltou - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236583660014",
+      "nome": "ADC-TR62 - Quanto tempo sem estudar - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236578460014",
+      "nome": "ADC-TR60 - Base Forte voltou - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236582200014",
+      "nome": "ADC-TR61 - Seus estudos no ritmo - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236589990014",
+      "nome": "ADC-TR62 - Quanto tempo sem estudar - BV-26",
+      "status": "PAUSED"
+    }
+  ]
+}

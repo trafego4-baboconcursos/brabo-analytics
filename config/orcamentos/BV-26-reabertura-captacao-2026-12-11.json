@@ -1,0 +1,14 @@
+{
+  "lancamento": "BV-26",
+  "descricao": "Reabertura da Base Forte, sexta 11/12: Google quente volta de R$ 800 para R$ 250 às 00h05, porque a captação só roda até o carrinho abrir às 08h (MUDANCAS_BV-26 item 392). Os R$ 800/dia valeram só para quarta e quinta.",
+  "aplicar_em": "2026-12-11",
+  "campanhas": [
+    {
+      "plataforma": "google",
+      "id": "24599785915",
+      "nome": "[GA][captação][base forte][reabertura][quente][shorts][BV-26][04.12.26]",
+      "valor": 250,
+      "conta": "6482320788"
+    }
+  ]
+}

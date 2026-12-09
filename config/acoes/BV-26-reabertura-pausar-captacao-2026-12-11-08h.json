@@ -1,6 +1,6 @@
 {
   "lancamento": "BV-26",
-  "descricao": "Reabertura da Base Forte: carrinho abre sexta 11/12 às 08h, e a captação do Facebook (Meta) para nesse horário (frio reels e frio imagem: campanha, conjuntos e anúncios ativos). Decisão do usuário em 09/12, MUDANCAS_BV-26 item 395. O Google quente 24599785915 é pausado à mão (o job não mexe no Google).",
+  "descricao": "Reabertura da Base Forte: carrinho abre sexta 11/12 às 08h, e a captação do Facebook (Meta) para nesse horário (frio reels, frio imagem e quente reels reativado em 09/12, item 397: campanha, conjuntos e anúncios ativos). Decisão do usuário em 09/12, MUDANCAS_BV-26 item 395. O Google quente 24599785915 é pausado à mão (o job não mexe no Google).",
   "executar_em": "2026-12-11T08:00",
   "acoes": [
     {
@@ -109,6 +109,30 @@
       "plataforma": "meta",
       "id": "120249236589990014",
       "nome": "ADC-TR62 - Quanto tempo sem estudar - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249228964930014",
+      "nome": "[MA][captação][base forte][reabertura][quente][reels][BV-26][04.12.26]",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249228965100014",
+      "nome": "00 - [Lista] Cadastrados TJ-SP reabertura",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236291460014",
+      "nome": "ADC-IV44 - BF esse ano - BV-26",
+      "status": "PAUSED"
+    },
+    {
+      "plataforma": "meta",
+      "id": "120249236288520014",
+      "nome": "ADC-MA59 - Convite Leads - BV-26",
       "status": "PAUSED"
     }
   ]

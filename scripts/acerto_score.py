@@ -3,8 +3,8 @@
 Acerto do score de lead A: a nota que o painel mostrava DURANTE a captação antecipou o CPA final?
 
 Passo do fechamento de lançamento (performance/playbooks/FECHAMENTO_LANCAMENTO.md; regra SCORE-1 em
-REGRAS_DECISAO.md). Para cada data de corte, recalcula a nota 0–100 (mesma régua de
-frontend/services/score_criativos.py) só com o que existia até ali — leads vistos até a data, gasto até a data,
+REGRAS_DECISAO.md). Para cada data de corte, recalcula a nota 0–100 (mesma régua do painel, cada plataforma contra a própria
+mediana: frontend/services/score_criativos.py) só com o que existia até ali — leads vistos até a data, gasto até a data,
 corte de lead A pela mediana dos respondentes que já estavam na base — e compara com o CPA final de cada
 unidade: anúncio (lançamento inteiro), conjunto/grupo e anúncio dentro do conjunto.
 
@@ -103,7 +103,7 @@ def _finais(d):
 def _no_corte(d, finais, dia):
     import pandas as pd
 
-    from frontend.services.score_criativos import notas_por_anuncio
+    from frontend.services.score_criativos import notas_por_plataforma
 
     lim = datetime(dia.year, dia.month, dia.day, 23, 59, 59, tzinfo=timezone.utc)
     df = _ligar(d["utm"][d["utm"]["visto"] <= lim], d["casar"])
@@ -119,8 +119,16 @@ def _no_corte(d, finais, dia):
         gs = gd.groupby(nivel)["gasto"].sum()
         gs = gs[gs.index.notna() & (gs.index != "")]
         la = {k: int(v) for k, v in df[df["A"]].groupby(nivel).size().items() if k in gs.index}
-        r = notas_por_anuncio(gs.to_dict(), la)["anuncios"]
+        # mesma régua do painel desde 09/12/26: cada plataforma contra a própria mediana
+        if nivel == "ad":
+            g_ad = gd[gd["ad"] != ""].groupby(["ad", "plat"])["gasto"].sum().reset_index()
+            plat_de = g_ad.sort_values("gasto").drop_duplicates("ad", keep="last").set_index("ad")["plat"].to_dict()
+        else:
+            plat_de = {k: k.split(":", 1)[0] for k in gs.index}
+        r = notas_por_plataforma(gs.to_dict(), la, plat_de)["anuncios"]
         t = pd.DataFrame({k: {"nota": x["nota"], "custo_a": x["custo_a"], "gasto_d": gs[k],
+                              # custo por lead A relativo à mediana da plataforma: é o que a nota ordena
+                              "rel": x["custo_a"] / x["mediana"] if x["custo_a"] and x["mediana"] else None,
                               "cpl": gs[k] / leads[k] if k in leads.index and leads[k] else None}
                           for k, x in r.items()}).T
         out[nivel] = t.join(finais[nivel][["cpa", "cpa_ou_gasto", "compr"]], how="inner")
@@ -157,7 +165,7 @@ def medir(code, cortes=None):
                            "vermelho": acima[verm].mean() * 100 if verm.any() else None, "n_verm": int(verm.sum()),
                            "sem_selo": acima[~verm & ~verde].mean() * 100 if (~verm & ~verde).any() else None,
                            "verde": acima[verde].mean() * 100 if verde.any() else None, "n_verde": int(verde.sum()),
-                           "sp_score": sp("custo_a"), "sp_cpl": sp("cpl")})
+                           "sp_score": sp("rel"), "sp_cpl": sp("cpl")})
     return d, linhas
 
 

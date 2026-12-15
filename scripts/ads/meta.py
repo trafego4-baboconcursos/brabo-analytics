@@ -25,6 +25,8 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from src.constants import prefixo_produto
+
 import requests
 from dotenv import load_dotenv
 
@@ -480,4 +482,4 @@ def expert_do_nome(nome: str) -> str | None:
     if tag:
         return tag
     m = re.search(r"\[(PI|PES|PBB|PBC)-[A-Z]{3}-\d{2}\]", nome.upper())
-    return P.EXPERT_POR_PREFIXO[m.group(1)] if m else None
+    return P.EXPERT_POR_PREFIXO[prefixo_produto(m.group(1))] if m else None  # PBC (Projeto Bancário) = PBB

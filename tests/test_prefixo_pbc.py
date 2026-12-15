@@ -76,3 +76,11 @@ def test_comercial_classifica_pbc_como_bb():
     from frontend.services.comercial.regras import janela_reativa
     j = janela_reativa("PBC-JAN-27", date(2027, 1, 18), ["6857021"], ["29396"])
     assert j.projeto == "BB"
+
+
+def test_scripts_de_ads_reconhecem_pbc():
+    from scripts.ads.meta import expert_do_nome
+    from scripts.ads.publicos import produto_do_nome
+    nome = "[MA][cadastro][captação][quente][PBC-JAN-27][04.01.27]"
+    assert expert_do_nome(nome) == "felipe"
+    assert produto_do_nome(nome) == "PBB"

@@ -98,7 +98,7 @@ ALUNOS_POR_PRODUTO = {
     "PBB": {"meta": "120245088195310549", "google": {"1450466453": "8938333218"}},   # [Lista] Alunos BB [PBB-26] (Meta e Google)
 }
 # Marcas no nome de um público que dizem de qual produto ele é (público de outro produto na inclusão = erro).
-MARCAS_PRODUTO = {"PES": ("TJ", "ESCREVENTE", "PES-"), "PI": ("INSS", "PI-"), "PBB": ("BB", "PBB-", "BANCO DO BRASIL")}
+MARCAS_PRODUTO = {"PES": ("TJ", "ESCREVENTE", "PES-"), "PI": ("INSS", "PI-"), "PBB": ("BB", "PBB-", "PBC-", "BANCO DO BRASIL")}
 # Abaixo disto a lista não entrega (Google recusa/ignora; no Meta o público "pequeno demais").
 PUBLICO_MINIMO = 500
 

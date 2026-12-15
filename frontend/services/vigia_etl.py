@@ -63,7 +63,7 @@ NOMES: dict[str, str] = {
 }
 HISTORICO = "historico_utm"
 # Mesma regex do trigger (etl/historico_utm_trigger.REGEX_CODIGO): código de lançamento dentro da utm_campaign.
-REGEX_CODIGO_UTM = r"\y(?:(?:PBB|PES|PI)-\w{3}|BV)-\d{2}\y"
+REGEX_CODIGO_UTM = r"\y(?:(?:PBB|PBC|PES|PI)-\w{3}|BV)-\d{2}\y"
 
 # Debriefing: o aquecimento regrava o snapshot a cada ~30 min e o ETL avisa a cada hora. Mais que isso sem
 # renovar um lançamento ATIVO = o servidor não está conseguindo gravar (ver ULTIMA_FALHA em debriefing_build).

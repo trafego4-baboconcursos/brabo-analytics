@@ -10,7 +10,7 @@ from typing import Any
 
 from frontend.db_readers.launches import periodos_carrinho
 
-from src.constants import PRODUCT_BY_PREFIX
+from src.constants import PREFIXO_ALIAS, PRODUCT_BY_PREFIX
 
 _PROJ_CLASS = {"INSS": "proj-inss", "TJ-SP": "proj-tj", "Banco do Brasil": "proj-bb"}
 _PROJ_SHORT = {"INSS": "INSS", "TJ-SP": "TJ", "Banco do Brasil": "BB"}
@@ -97,7 +97,7 @@ def build_calendario_ctx(launches: list, read_launch_config_fn) -> dict:
             "code": code,
             "project": _PROJ_SHORT.get(product, product),
             "proj_class": _PROJ_CLASS.get(product, "proj-inss"),
-            "launch_class": _LAUNCH_CLASS.get(prefix, "launch-pi"),
+            "launch_class": _LAUNCH_CLASS.get(PREFIXO_ALIAS.get(prefix, prefix), "launch-pi"),
             "stages": stages,
             "by_css": {st["css"]: st for st in reversed(stages)},
             "bounds_start": bounds_start,

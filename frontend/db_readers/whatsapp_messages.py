@@ -37,6 +37,7 @@ from sqlalchemy import text
 from logger import get_logger
 from frontend.db import _get_engine
 from frontend.models import Launch
+from src.constants import prefixo_produto
 
 logger = get_logger("db")
 
@@ -114,7 +115,7 @@ def _read_categorias(conn, start: date, end: date, allowed: set[str] | None) -> 
 def _read_uncached(launch_code: str, start: date, end: date) -> dict | None:
     if not start or not end:
         return None
-    prefix = launch_code.split("-")[0] if launch_code else ""
+    prefix = prefixo_produto(launch_code) if launch_code else ""  # PBC usa os números do BB
     allowed = _allowed_waba_ids(prefix)
     try:
         with _get_engine().connect() as conn:

@@ -9,6 +9,8 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
+from src.constants import prefixo_produto
+
 _RE_AT = re.compile(r"\bat\s?(\d+)", re.IGNORECASE)
 # Casa também "… - Maria Camila" (termina em Camila); só vale para venda SEM código AT.
 _RE_CAMILA = re.compile(r"(?:^|[\s-])camila\s*$", re.IGNORECASE)
@@ -100,7 +102,7 @@ def janela_reativa(lancamento: str, aulas_start: date, produtos_hotmart, produto
     segunda = aulas_start - timedelta(days=aulas_start.weekday())
     inicio = datetime(segunda.year, segunda.month, segunda.day)
     fim = inicio + timedelta(days=7, hours=23, minutes=59, seconds=59)
-    prefixo = lancamento.split("-")[0].upper()
+    prefixo = prefixo_produto(lancamento)  # PBC (Projeto Bancário) = BB
     return Janela(
         lancamento=lancamento,
         projeto=_PROJETO_POR_PREFIXO.get(prefixo, "OUTRO"),

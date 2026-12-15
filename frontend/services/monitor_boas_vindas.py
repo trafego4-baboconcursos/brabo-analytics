@@ -44,6 +44,7 @@ import yaml
 from sqlalchemy import text
 
 from logger import get_logger
+from src.constants import prefixo_produto
 
 logger = get_logger("frontend")
 
@@ -68,7 +69,7 @@ def tem_monitor(codigo: str | None) -> bool:
     global _PREFIXOS
     if _PREFIXOS is None:
         _PREFIXOS = {str(p).upper() for p in (config().get("por_projeto") or {})}
-    return bool(codigo) and str(codigo).upper().split("-")[0] in _PREFIXOS
+    return bool(codigo) and prefixo_produto(codigo) in _PREFIXOS
 
 
 # ── Funções puras (testadas em tests/test_monitor_boas_vindas.py) ─────────────
@@ -189,7 +190,7 @@ def linha_para_abertura(row: dict, por_projeto: dict) -> dict | None:
     """Linha do launch_config -> abertura monitorável, ou None se o lançamento não
     usa esta automação (prefixo fora de por_projeto) ou não tem data/produto."""
     codigo = str(row.get("lancamento_codigo") or "").upper()
-    prefixo = codigo.split("-")[0]
+    prefixo = prefixo_produto(codigo)  # PBC-JAN-27 usa a automação do BB
     proj = por_projeto.get(prefixo)
     dia = row.get("abertura_oficial_carrinho") or row.get("carrinho_start_date")
     if not proj or not dia:

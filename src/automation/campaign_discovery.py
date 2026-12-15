@@ -122,6 +122,7 @@ def build_auto_config(inputs: CampaignInputs, workspace_root: Path) -> dict:
     prefix = inputs.code.split("-")[0]
     course_name = {
         "PBB": "Projeto Banco do Brasil",
+        "PBC": "Projeto Bancário (Caixa + BB)",
         "PES": "Projeto Escrevente (Sao Paulo)",
         "PI": "Projeto INSS",
     }.get(prefix, prefix)

@@ -36,7 +36,7 @@ RE_AUTOR = re.compile(r"\s+[—-]+\s*autor:\s*(.+?)\s*$")
 RE_DIARIO = re.compile(r"^DIARIO_(.+)_(\d-[A-Z-]+)\.md$")
 RE_REGRA = re.compile(r"\b((?:ORC|CPA|SEG|META|VER|OPS|PQ|GADS)-\d+)\b")
 
-PRODUTO = {"PBB": "PBB", "PES": "PES", "PI": "PI"}
+PRODUTO = {"PBB": "PBB", "PBC": "PBB", "PES": "PES", "PI": "PI"}
 EXPERT_POR_PRODUTO = {"PBB": "Felipe Graton", "PES": "Ivan Neto", "PI": "Mateus Andrade"}
 
 # palavra-chave -> tipo. Ordem importa: a primeira que casar vence.

@@ -356,7 +356,8 @@ def _pode_editar_lps(user: dict | None, launch_code: str) -> bool:
     if not user or user.get("role") not in _PODE_EDITAR_LPS:
         return False
     produtos = user.get("products", ["ALL"])
-    return "ALL" in produtos or launch_code.upper().split("-")[0] in produtos
+    from src.constants import prefixo_produto  # PBC = mesmo produto do PBB
+    return "ALL" in produtos or prefixo_produto(launch_code) in produtos
 
 
 async def _corpo_json(request: Request) -> dict:

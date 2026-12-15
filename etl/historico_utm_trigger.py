@@ -43,7 +43,7 @@ CAMPOS_ID = ("gclid", "fbclid", "ttclid", "vk_source", "vk_ad_id")
 
 # Regex do código do lançamento em SQL: `\y` é a borda de palavra do Postgres
 # (o `\b` do Python). Espelha etl_active_campaign.extract_launch_code.
-REGEX_CODIGO = r"\y(?:(?:PBB|PES|PI)-\w{3}|BV)-\d{2}\y"
+REGEX_CODIGO = r"\y(?:(?:PBB|PBC|PES|PI)-\w{3}|BV)-\d{2}\y"
 
 
 @dataclass(frozen=True)

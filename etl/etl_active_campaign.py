@@ -44,16 +44,16 @@ def extract_launch_code(campaign_name: str) -> str | None:
     # dos lançamentos normais. Mesmo regex já usado em etl_meta_ads/etl_google_ads;
     # os dois ETLs do AC tinham ficado com o padrão antigo, o que deixava os leads
     # da Black sem lancamento_codigo (achado 28/09/26, item 84 do MUDANCAS_BV-26).
-    match = re.search(r'\b(?:(?:PBB|PES|PI)-\w{3}|BV)-\d{2}\b', str(campaign_name), re.IGNORECASE)
+    match = re.search(r'\b(?:(?:PBB|PBC|PES|PI)-\w{3}|BV)-\d{2}\b', str(campaign_name), re.IGNORECASE)
     if match:
         return match.group(0).upper()
     return None
 
 def extract_launch_code_from_path(filepath: str) -> str | None:
-    match = re.search(r'\[(PBB|PES|PI)-\w{3}-\d{2}\]', str(filepath), re.IGNORECASE)
+    match = re.search(r'\[(PBB|PBC|PES|PI)-\w{3}-\d{2}\]', str(filepath), re.IGNORECASE)
     if match:
         return match.group(0).strip("[]").upper()
-    match = re.search(r'(PBB|PES|PI)-\w{3}-\d{2}', str(filepath), re.IGNORECASE)
+    match = re.search(r'(PBB|PBC|PES|PI)-\w{3}-\d{2}', str(filepath), re.IGNORECASE)
     if match:
         return match.group(0).upper()
     return None

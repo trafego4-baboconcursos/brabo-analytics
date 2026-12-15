@@ -254,7 +254,8 @@ def _filter_launches_for_user(launches: list[Launch], user: dict) -> list[Launch
     products = user.get("products", ["ALL"])
     if "ALL" in products:
         return launches
-    return [l for l in launches if l.code.split("-")[0] in products]
+    from src.constants import prefixo_produto  # PBC-JAN-27 (Projeto Bancário) é do produto PBB
+    return [l for l in launches if prefixo_produto(l.code) in products]
 
 # ── Rate limiting de login ─────────────────────────────────────────────────────
 _LOGIN_ATTEMPTS: dict[str, list[float]] = {}

@@ -198,7 +198,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     with _get_engine().connect() as c:
         codigos = [r[0] for r in c.execute(text(
-            "SELECT codigo FROM dim_lancamentos WHERE codigo ~ '^(PES|PI|PBB)-' ORDER BY data_inicio"))]
+            "SELECT codigo FROM dim_lancamentos WHERE codigo ~ '^(PES|PI|PBB|PBC)-' ORDER BY data_inicio"))]
     for code in (args.launch or codigos):
         t = time.time()
         try:

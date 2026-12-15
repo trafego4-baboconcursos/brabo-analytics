@@ -23,7 +23,7 @@ from logger import get_logger
 from frontend.db import _get_engine
 from frontend.db_readers.launches import read_launch_config
 from frontend.utils import _extract_launch_code
-from src.constants import PRODUCT_BY_PREFIX
+from src.constants import PRODUCT_BY_PREFIX, prefixos_do_produto
 
 logger = get_logger("db")
 
@@ -42,13 +42,13 @@ def _janela_inicio(code: str, dim_data_inicio: Any) -> str | None:
 def _resolve_janela(code: str) -> tuple[str, str] | None:
     """[início, fim) das "Aulas no Ar" deste lançamento até o início das do
     próximo do mesmo produto — ou até hoje, se este for o mais recente."""
-    prefix = code.split("-")[0]
+    prefixos = prefixos_do_produto(code.split("-")[0])  # PBB e PBC: o mesmo produto
     engine = _get_engine()
     with engine.connect() as conn:
         siblings = conn.execute(text(
             "SELECT codigo, data_inicio FROM dim_lancamentos "
-            "WHERE split_part(codigo, '-', 1) = :prefix ORDER BY data_inicio"
-        ), {"prefix": prefix}).fetchall()
+            "WHERE upper(split_part(codigo, '-', 1)) = ANY(:prefixos) ORDER BY data_inicio"
+        ), {"prefixos": prefixos}).fetchall()
 
     codes = [r[0] for r in siblings]
     if code not in codes:

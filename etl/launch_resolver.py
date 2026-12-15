@@ -22,13 +22,18 @@ from pathlib import Path
 import yaml
 from sqlalchemy import text
 
+try:
+    from src.constants import prefixo_produto
+except ImportError:  # ETL roda com src/ no sys.path, sem a raiz do repo
+    from constants import prefixo_produto
+
 # BV-25 (Black Vitalícia 2025) não segue PREFIXO-MES-AA: o código é prefixo +
 # ano, e no nome da campanha aparece ora como "- BV-25 -" (Meta), ora como
 # "[BV-25]" (Google). Foi um lançamento único rodando os três produtos
 # (INSS/TJ-SP/BB) ao mesmo tempo, por isso ganha prefixo próprio em vez de
 # ser dividido entre PBB/PES/PI.
-CODE_RE = re.compile(r"\b(?:(?:PBB|PES|PI)-\w{3}|BV)-\d{2}\b", re.IGNORECASE)
-PREFIX_RE = re.compile(r"\b(PBB|PES|PI|BV)-", re.IGNORECASE)
+CODE_RE = re.compile(r"\b(?:(?:PBB|PBC|PES|PI)-\w{3}|BV)-\d{2}\b", re.IGNORECASE)
+PREFIX_RE = re.compile(r"\b(PBB|PBC|PES|PI|BV)-", re.IGNORECASE)
 
 _INSTAGRAM_ACCOUNTS_YAML = Path(__file__).resolve().parents[1] / "config" / "instagram_accounts.yaml"
 
@@ -148,7 +153,7 @@ def extract_prefix(campaign_name: str | None) -> str | None:
     if not campaign_name:
         return None
     match = PREFIX_RE.search(str(campaign_name))
-    return match.group(1).upper() if match else None
+    return prefixo_produto(match.group(1)) if match else None
 
 
 @lru_cache(maxsize=1)
@@ -162,7 +167,7 @@ def _load_launch_windows() -> dict[str, list[tuple]]:
         ).fetchall()
     by_prefix: dict[str, list[tuple]] = {}
     for codigo, inicio, fim in rows:
-        prefix = codigo.split("-")[0].upper()
+        prefix = prefixo_produto(codigo)  # janelas do PBB e do PBC juntas: o mesmo produto
         by_prefix.setdefault(prefix, []).append((inicio, fim, codigo))
     return by_prefix
 

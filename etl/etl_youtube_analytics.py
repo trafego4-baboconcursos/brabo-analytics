@@ -44,6 +44,10 @@ from sqlalchemy import text
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).parent))
+try:
+    from src.constants import prefixo_produto
+except ImportError:  # ETL roda com src/ no sys.path, sem a raiz do repo
+    from constants import prefixo_produto
 from db import get_engine
 from logger import get_logger
 
@@ -73,7 +77,7 @@ def _load_client_credentials(launch_code: str = "") -> tuple[str, str, str]:
     secrets_path = Path(__file__).parent.parent / "youtube" / "client_secrets.json"
 
     # 1. .env tem refresh token dedicado ao analytics → usa com client_secrets.json
-    prefix = launch_code.upper().split("-")[0] if launch_code else ""
+    prefix = prefixo_produto(launch_code) if launch_code else ""  # PBC usa o canal do Felipe (PBB)
     token_var = TOKEN_VAR_MAP.get(prefix, "YOUTUBE_REFRESH_TOKEN")
     rt_env = os.environ.get(token_var, "")
     if rt_env:
@@ -446,7 +450,7 @@ def lancamentos_na_janela(hoje: date) -> list[tuple[str, tuple[date, date], tupl
     escolhidos = []
     for cfg in cfgs:
         code = (cfg["lancamento_codigo"] or "").upper()
-        if code.split("-")[0] not in TOKEN_VAR_MAP:
+        if prefixo_produto(code) not in TOKEN_VAR_MAP:
             continue
         if not _janela_aulas(dict(cfg)):
             logger.warning("%s sem data de evento nem de carrinho no wizard — aulas do YouTube não serão buscadas.",

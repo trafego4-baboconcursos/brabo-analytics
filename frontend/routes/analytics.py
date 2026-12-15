@@ -6,7 +6,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.concurrency import run_in_threadpool
 
 from src.anos import ANO_COOKIE, do_ano, roda_no_ano
-from src.constants import climas_ordem, etapa_prequali
+from src.constants import PREFIXO_ALIAS, climas_ordem, etapa_prequali, prefixo_produto
 from frontend.cache import force_refresh_end, force_refresh_start
 from frontend.core import (
     templates, logger,
@@ -695,8 +695,12 @@ async def lancamentos_page(request: Request, launch_code: str | None = None):
         _suf = f"-{str(ctx['resumo_ano']['ano'])[-2:]}"
         for _l in lancs_ano:
             if str(_l.code).upper().endswith(_suf):
-                _pref = str(_l.code).split("-")[0].upper()
+                _pref = prefixo_produto(_l.code)  # PBC soma no BB (PBB)
                 ctx["prod_ano_rec"][_pref] = ctx["prod_ano_rec"].get(_pref, 0.0) + float((summary_by_code.get(_l.code) or {}).get("receita") or 0)
+        # o template procura pelo prefixo do 1º lançamento do grupo, que pode ser o alias
+        for _alias, _canon in PREFIXO_ALIAS.items():
+            if _canon in ctx["prod_ano_rec"]:
+                ctx["prod_ano_rec"][_alias] = ctx["prod_ano_rec"][_canon]
     if ctx["resumo_ano"]:
         ano = ctx["resumo_ano"]["ano"]
         codes = [l.code for l in lancs_ano]

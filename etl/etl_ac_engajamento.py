@@ -82,7 +82,7 @@ def launches_to_process(launch_code: str | None) -> list[str]:
             text("SELECT codigo FROM dim_lancamentos WHERE data_fim >= :lim AND data_inicio <= CURRENT_DATE ORDER BY data_inicio"),
             {"lim": limite},
         ).fetchall()
-    return [r[0] for r in rows if re.match(r"^(PBB|PES|PI)-", str(r[0] or ""), re.IGNORECASE)]
+    return [r[0] for r in rows if re.match(r"^(PBB|PBC|PES|PI)-", str(r[0] or ""), re.IGNORECASE)]
 
 
 def campanhas_do_lancamento(code: str, tudo: bool = False) -> list[tuple[str, str]]:

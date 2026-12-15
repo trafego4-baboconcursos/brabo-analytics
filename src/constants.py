@@ -91,7 +91,28 @@ PRODUCT_BY_PREFIX: dict[str, tuple[str, str, int]] = {
     # BV = Black Vitálicia: promoção anual multiproduto (INSS + TJ-SP + BB
     # na mesma campanha), fora do ciclo normal de lançamento por produto.
     "BV":       ("Black Vitalícia", "Black Vitalícia (multiproduto)",     5),
+    # PBC = "Projeto Bancário" (Caixa + BB), nome do lançamento do BB desde o PBC-JAN-27.
+    "PBC":      ("Banco do Brasil", "Banco do Brasil",                    3),
 }
+
+# Prefixo novo → prefixo do produto. O PBC (Projeto Bancário, Caixa + BB) passou a ser o
+# código do lançamento do BB em 15/12/26, por decisão do Murilo; é o MESMO produto do PBB:
+# mesmo curso, mesmas contas de anúncio, mesmos usuários com acesso, mesmo histórico de
+# anúncios. Tudo que decide por produto passa o código por `prefixo_produto`; as regex
+# de código de lançamento aceitam os dois prefixos.
+PREFIXO_ALIAS: dict[str, str] = {"PBC": "PBB"}
+
+
+def prefixo_produto(codigo: str | None) -> str:
+    """Prefixo do produto do código: 'PBC-JAN-27' -> 'PBB', 'PI-NOV-26' -> 'PI'."""
+    prefixo = str(codigo or "").split("-")[0].strip().upper()
+    return PREFIXO_ALIAS.get(prefixo, prefixo)
+
+
+def prefixos_do_produto(prefixo: str) -> list[str]:
+    """Todos os prefixos de código do mesmo produto: 'PBB' (ou 'PBC') -> ['PBB', 'PBC']."""
+    canonico = prefixo_produto(prefixo)
+    return [canonico] + sorted(p for p, c in PREFIXO_ALIAS.items() if c == canonico)
 
 LAUNCH_ACCENT: dict[str, str] = {
     "PES-JAN-26": "#764ba2",
@@ -147,8 +168,7 @@ AC_KEYWORDS_TODAS: list[str] = ["inss", "tjsp", "bb", "banco do brasil"]
 
 def ac_keywords(launch_code: str) -> list[str]:
     """Palavras que identificam o produto no nome da campanha de e-mail."""
-    prefixo = (launch_code or "").split("-")[0].upper()
-    return AC_KEYWORDS_BY_PREFIX.get(prefixo, AC_KEYWORDS_TODAS)
+    return AC_KEYWORDS_BY_PREFIX.get(prefixo_produto(launch_code), AC_KEYWORDS_TODAS)
 
 
 # Metas de faturamento líquido do ano (R$), somando todos os lançamentos do ano, em degraus

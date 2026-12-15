@@ -20,7 +20,7 @@ _MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
 _ABREV = {"JAN": 1, "FEV": 2, "MAR": 3, "ABR": 4, "MAI": 5, "JUN": 6,
           "JUL": 7, "AGO": 8, "SET": 9, "OUT": 10, "NOV": 11, "DEZ": 12}
 _SUFIXO_OFERTA = re.compile(r"\s*-\s*(?:lead|crossell|cross\s?sell|upsell)\w*\s*$", re.IGNORECASE)
-_PROJETO = {"PES": "Escrevente", "PI": "INSS", "PBB": "Banco do Brasil", "BV": "Black Vitalícia"}
+_PROJETO = {"PES": "Escrevente", "PI": "INSS", "PBB": "Banco do Brasil", "PBC": "Bancário (BB + Caixa)", "BV": "Black Vitalícia"}
 
 
 def _f(x: Any) -> float:

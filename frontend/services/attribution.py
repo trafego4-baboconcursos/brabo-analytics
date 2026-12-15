@@ -346,7 +346,7 @@ def _sales_attribution_calc(launch: Any, vendas_data: Any, devolver_utms: bool =
             # um UTM da Meta, nenhuma campanha Google casava lá embaixo, o gasto
             # dava zero e o criativo era descartado do ranking principal.
             # Agora acumula tudo e o representante é determinístico.
-            detected = re.findall(r"\b(?:PBB|PES|PI)-[A-Z]{3}-\d{2}\b", f"{source} {medium} {campaign} {content} {term}", flags=re.IGNORECASE)
+            detected = re.findall(r"\b(?:PBB|PBC|PES|PI)-[A-Z]{3}-\d{2}\b", f"{source} {medium} {campaign} {content} {term}", flags=re.IGNORECASE)
             entry = result["por_criativo_utm"].get(ad_code)
             if entry is None:
                 entry = result["por_criativo_utm"][ad_code] = {

@@ -2,7 +2,7 @@
 titulo: "Arquitetura do Brabo Analytics — 2026-11-03"
 area: sistema
 status: vigente
-atualizado: 2026-12-03
+atualizado: 2026-12-15
 responde:
   - "como gerar token do ga4 com permissao de edicao"
   - "onde fica o monitor de boas-vindas no dia de abertura do carrinho"
@@ -472,6 +472,9 @@ relacionados:
 >
 >
 > **Compras e ROAS por criativo no /perpetuo (2026-12-03)**
+>
+>
+> **Prefixo PBC — Projeto Bancário (Caixa + BB) é o mesmo produto do PBB (2026-12-15)**
 >
 
 <!-- SUMARIO:FIM -->
@@ -3102,3 +3105,19 @@ Na mesma verificação, `YOUTUBE_REFRESH_TOKEN` (PBB/Felipe) e `YOUTUBE_REFRESH_
 As tabelas "Criativos" (Meta e Google) de `/perpetuo` mostram **Compras, Valor e ROAS** como as plataformas os atribuem, porque a venda da Hotmart do perpétuo **não chega com o código do AD**: `codigo_src` e `codigo_sck` vazios ou `(none)` em 100% das vendas (conferido em 02–03/12/26, Aprovasim e Brabo Editora, também na `hotmart_oficial` bruta). Uma tentativa de atribuir pela Hotmart (`?src=ADxxx`) foi feita em 02/12 e retirada: sem `src` ela não achava nada. **Meta:** `meta_ads_daily.purchases` e `purchase_value`, coletados pelo `etl_meta_ads.py` (`actions`/`action_values`, tipo `purchase`, compra do pixel). **Google:** `google_ads_daily.conversions` (já existia) e `conversions_value` (`metrics.conversions_value` nas consultas `GAQL` e `GAQL_PMAX`). Colunas novas em `etl/schema.sql`, nullable e sem default de propósito: NULL = não coletado (linha anterior a 03/12/26), 0 = coletado sem compra; o leitor mostra "—" para NULL. O ETL grava as colunas para todos os lançamentos, mas só o `/perpetuo` as usa. O backfill de novembro foi rodado só para os códigos `PERPETUO-*` (`etl_meta_ads.py --since 2026-11-01 --launch-code PERPETUO-...`).
 
 **Leitura:** é a janela de atribuição da plataforma, não a venda do produto: pode contar compra que veio de e-mail, régua ou CS, e não bate com os cartões do topo (venda da Hotmart, teto). A página avisa isso. No Google o valor depende da ação de conversão da conta estar marcada como compra com valor. Se um dia o `?src=ADxxx` passar a vir no checkout, a venda por AD pela Hotmart pode ser somada (`codigo_src` da `hotmart_clean_oficial`).
+
+## Prefixo PBC — Projeto Bancário (Caixa + BB) é o mesmo produto do PBB (2026-12-15)
+
+O lançamento do BB de janeiro/27 passou a se chamar **PBC-JAN-27** ("Projeto Bancário 2027", Caixa + BB, decisão do Murilo; renomeado em tudo a pedido do Michel em 15/12/26). Era PBB-JAN-27. O PBC é o **mesmo produto** do PBB: mesmo curso, contas de anúncio, usuários com acesso, números de WhatsApp, canal do YouTube, automação de boas-vindas e histórico de anúncios.
+
+- **Uma regra só:** `src/constants.py::PREFIXO_ALIAS = {"PBC": "PBB"}`, com `prefixo_produto(codigo)` ('PBC-JAN-27' → 'PBB') e `prefixos_do_produto('PBB')` → ['PBB', 'PBC']. Todo lugar que decidia pelo prefixo do código passa por ela:
+  - acesso por produto (`frontend/auth.py::_filter_launches_for_user`, `routes/media.py::_pode_editar_lps`);
+  - receita do ano por produto em /lancamentos (`routes/analytics.py`, `prod_ano_rec`, também gravado na chave do alias para o template);
+  - histórico de anúncios "já usados" (`db_readers/ads_meta.py`, uma faixa por prefixo) e janela do sorteio (`db_readers/sorteio.py`);
+  - WhatsApp (`db_readers/whatsapp_messages.py`), boas-vindas (`services/monitor_boas_vindas.py`), comercial (`services/comercial/regras.py`, PBC → projeto BB), calendário (classe de cor), YouTube (`etl_youtube_analytics.py`, token do Felipe);
+  - `etl/launch_resolver.py`: `extract_prefix` devolve o prefixo do produto e as janelas de `dim_lancamentos` são agrupadas por ele. Campanha com o código antigo (PBB-JAN-27) dentro da janela do PBC-JAN-27 cai no PBC.
+- `PRODUCT_BY_PREFIX["PBC"]` é igual ao do PBB: menu, /api e calendário agrupam os dois em "Banco do Brasil".
+- **Regex de código de lançamento** passaram a aceitar `PBC`: ETL Meta, Google e Active Campaign (e AC campanhas/ebook/engajamento), públicos, atribuição, vigia do ETL, `scripts/ads/meta.py` e `publicos.py`, download do Drive, lead score e o **trigger de UTM** (`etl/historico_utm_trigger.py::REGEX_CODIGO`; reinstalado no banco com `scripts/instalar_trigger_utm.py`).
+- Fora: `scripts/ads/padroes.py` (`MARCAS_PRODUTO`, `EXPERT_POR_PREFIXO`) tinha mudança de outra sessão sem commit em 15/12/26 e não foi tocado; falta incluir PBC lá.
+- Teste: `tests/test_prefixo_pbc.py`.
+- Banco: `dim_lancamentos`, `launch_config` (`lancamento_codigo`, `filtro_lancamento`), `debriefing_snapshot` e `eventos_trafego` renomeados para PBC-JAN-27. brabo-brain: pasta e arquivos `lancamentos/PBC-JAN-27/`.

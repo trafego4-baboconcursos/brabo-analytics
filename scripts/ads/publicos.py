@@ -40,7 +40,7 @@ def produto_do_nome(nome: str) -> str | None:
 
 
 def lancamento_do_nome(nome: str) -> str | None:
-    m = re.search(r"\[((?:PES|PI|PBB)-[A-Z]{3}-\d{2}|BV-\d{2})\]", nome.upper())
+    m = re.search(r"\[((?:PES|PI|PBB|PBC)-[A-Z]{3}-\d{2}|BV-\d{2})\]", nome.upper())
     return m.group(1) if m else None
 
 

@@ -24,7 +24,7 @@ from frontend.db_readers.classificacao import (
 )
 from frontend.db_readers.sales import read_vendas
 from frontend.models import MetaCriativo, MetaSummary
-from src.constants import etapa_prequali, etapas_ordem
+from src.constants import etapa_prequali, etapas_ordem, prefixo_produto, prefixos_do_produto
 
 logger = get_logger("db")
 
@@ -67,20 +67,22 @@ def _ler_nomes_anteriores(code: str) -> list[str] | None:
     `lancamento_codigo` é sempre maiúsculo, então o prefixo vira faixa: 'PI-' <= x < 'PI.'
     ('.' é o caractere seguinte a '-' em ASCII). Equivale a ILIKE 'PI-%', mas usa índice.
     [] = sem produto; None = a leitura falhou."""
-    produto_prefix = code.split("-")[0].upper() if code else ""
+    produto_prefix = prefixo_produto(code) if code else ""
     if not produto_prefix:
         return []
     nomes: list[str] = []
     try:
         with _get_engine().connect() as conn:
             for tabela in ("meta_ads_daily", "google_ads_daily"):
-                rows = conn.execute(
-                    text(f"SELECT DISTINCT ad_name FROM {tabela} "
-                         "WHERE lancamento_codigo >= :ini AND lancamento_codigo < :fim "
-                         "AND lancamento_codigo <> :code"),
-                    {"code": code, "ini": f"{produto_prefix}-", "fim": f"{produto_prefix}."},
-                ).fetchall()
-                nomes.extend(str(r[0] or "") for r in rows)
+                # PBB e PBC (Projeto Bancário) são o mesmo produto: uma faixa por prefixo
+                for pref in prefixos_do_produto(produto_prefix):
+                    rows = conn.execute(
+                        text(f"SELECT DISTINCT ad_name FROM {tabela} "
+                             "WHERE lancamento_codigo >= :ini AND lancamento_codigo < :fim "
+                             "AND lancamento_codigo <> :code"),
+                        {"code": code, "ini": f"{pref}-", "fim": f"{pref}."},
+                    ).fetchall()
+                    nomes.extend(str(r[0] or "") for r in rows)
     except Exception:
         logger.exception("Falha ao buscar nomes de anúncios de lançamentos anteriores")
         return None
@@ -142,7 +144,7 @@ def find_ad_code_real_launches(ad_codes: set[str], code: str) -> dict[str, list[
     duplicada de outro lançamento que nunca foi ativada)."""
     if not ad_codes:
         return {}
-    produto_prefix = code.split("-")[0].upper() if code else ""
+    produto_prefix = prefixo_produto(code) if code else ""
     if not produto_prefix:
         return {}
     engine = _get_engine()
@@ -158,11 +160,11 @@ def find_ad_code_real_launches(ad_codes: set[str], code: str) -> dict[str, list[
                         SELECT lancamento_codigo, ad_name, SUM({spend_col}) as gasto
                         FROM {tabela}
                         WHERE lancamento_codigo != :code
-                          AND lancamento_codigo ILIKE :prefix
+                          AND lancamento_codigo ILIKE ANY(:prefixos)
                         GROUP BY lancamento_codigo, ad_name
                         HAVING SUM({spend_col}) > 0
                     """),
-                    {"code": code, "prefix": f"{produto_prefix}-%"},
+                    {"code": code, "prefixos": [f"{p}-%" for p in prefixos_do_produto(produto_prefix)]},
                 ).fetchall()
                 for lancamento, ad_name, gasto in rows:
                     m = re.search(r"\bAD\d+\b", str(ad_name or ""), flags=re.IGNORECASE)

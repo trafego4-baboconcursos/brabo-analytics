@@ -33,7 +33,7 @@ DESTINO = "Active Campaign"
 PRODUTO = {"INSS": "PI", "TJSP": "PES", "TJ-SP": "PES", "BB": "PBB"}
 MES = {"janeiro": "JAN", "fevereiro": "FEV", "marco": "MAR", "abril": "ABR", "maio": "MAI", "junho": "JUN",
        "julho": "JUL", "agosto": "AGO", "setembro": "SET", "outubro": "OUT", "novembro": "NOV", "dezembro": "DEZ"}
-RX_CODIGO = re.compile(r"\b((?:PI|PES|PBB)-[A-Z]{3}-\d{2}|BV-\d{2})\b", re.I)
+RX_CODIGO = re.compile(r"\b((?:PI|PES|PBB|PBC)-[A-Z]{3}-\d{2}|BV-\d{2})\b", re.I)
 
 
 def _sem_acento(t: str) -> str:

@@ -327,7 +327,7 @@ def lancamentos_ativos(hoje: date | None = None) -> list[str]:
             WHERE data_fim >= :ini AND data_inicio <= :fim ORDER BY data_inicio"""),
                             {"ini": hoje - timedelta(days=DIAS_APOS_FIM),
                              "fim": hoje + timedelta(days=DIAS_ANTES_DO_INICIO)}).fetchall()
-    return [r[0] for r in rows if re.match(r"^(PBB|PES|PI)-[A-Z]{3}-\d{2}$", str(r[0] or ""), re.IGNORECASE)]
+    return [r[0] for r in rows if re.match(r"^(PBB|PBC|PES|PI)-[A-Z]{3}-\d{2}$", str(r[0] or ""), re.IGNORECASE)]
 
 
 def resumo(lancamento: str, plataforma: str, usos: list[dict], snaps: list[dict]) -> str:

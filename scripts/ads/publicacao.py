@@ -139,9 +139,9 @@ def conferir_alvo(real, esperado):
         if isinstance(b, list):
             a, b = sorted(a or []), sorted(b)
         exigir(a == b, f"Segmentação divergente em {campo}")
-    # O Meta acrescenta sozinho este padrão em público semelhante; qualquer outro valor continua bloqueado.
-    padrao = {"lookalike": 1, "custom_audience": 0}
-    extras = set(real) - set(esperado) - ({"targeting_relaxation_types"} if real.get("targeting_relaxation_types") == padrao
+    # O Meta acrescenta sozinho estes padrões (público semelhante ou público de clientes); qualquer outro valor continua bloqueado.
+    padroes = ({"lookalike": 1, "custom_audience": 0}, {"lookalike": 0, "custom_audience": 1})
+    extras = set(real) - set(esperado) - ({"targeting_relaxation_types"} if real.get("targeting_relaxation_types") in padroes
                                           and esperado["custom_audiences"] else set())
     exigir(not extras, "Há segmentação adicional não aprovada")
 

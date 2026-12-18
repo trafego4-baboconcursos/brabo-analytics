@@ -499,3 +499,166 @@ def test_plano_integrado(tmp_path, capsys, mudanca):
     api.criar_criativo.assert_called_once()
     api._enviar.assert_called_once()
     assert docs["33"]["status"] == "PAUSED"
+
+
+def test_alvo_aceita_padrao_do_meta_para_publico_de_clientes():
+    esperado = {"custom_audiences": [{"id": "1"}], "excluded_custom_audiences": [{"id": "2"}], "age_min": 25}
+    real = {"custom_audiences": [{"id": "1"}], "excluded_custom_audiences": [{"id": "2"}], "age_min": 25,
+            "targeting_relaxation_types": {"lookalike": 0, "custom_audience": 1}}
+    pub.conferir_alvo(real, esperado)
+    real["targeting_relaxation_types"] = {"lookalike": 1, "custom_audience": 1}
+    with pytest.raises(ValueError, match="adicional"):
+        pub.conferir_alvo(real, esperado)
+
+
+def estrutura_fake(modo="ABO"):
+    p = plano_imagem()
+    api, docs = cliente(p, imagem=True)
+    docs["89"] = dict(deepcopy(docs["88"]), id="89")
+    docs["89"]["object_story_spec"]["link_data"]["image_hash"] = "outra"
+    campos = "anuncio creative_id url usa_comentarios revisao_criativo reprovacao_resolvida cta_validado"
+    a = {k: p.pop(k) for k in campos.split()}
+    for k in "conjunto incluir excluir publico_ref diaria diaria_plano".split():
+        p.pop(k)
+    p.update(modo=modo, total_diario="91.03", total_plano="91.03", revisao_piloto="teste",
+             biblioteca={"a": a, "b": dict(a, anuncio="AD172 - novo", creative_id="89")},
+             conjuntos=[])
+    for i, valor in enumerate(("45.52", "45.51")):
+        g = dict(conjunto=["60D", "180D"][i], incluir=[str(i+1)], excluir=["3"],
+                 publico_ref="origem", anuncios=["a", "b"])
+        if modo == "ABO":
+            g.update(diaria=valor, diaria_plano=valor)
+        p["conjuntos"].append(g)
+
+    def enviar(path, **dados):
+        chave = str(100 + len(docs))
+        if path.endswith("/ads"):
+            dados["creative"] = {"id": dados["creative"]["creative_id"]}
+        docs[chave] = dict(id=chave, account_id=p["conta"][4:], effective_status="PAUSED", **deepcopy(dados))
+        return {"id": chave}
+    api._enviar = Mock(side_effect=enviar)
+    api.adsets = lambda cid, **kw: [d for d in docs.values() if d.get("campaign_id") == cid]
+    api.anuncios = lambda sid, **kw: [d for d in docs.values() if d.get("adset_id") == sid]
+    api.campanhas = lambda *args: [d for d in docs.values() if "objective" in d]
+    return p, api, docs
+
+
+@pytest.mark.parametrize("modo", ["ABO", "CBO"])
+def test_estrutura_multipla(modo, capsys, tmp_path):
+    from scripts.ads import estrutura as e
+    p, api, docs = estrutura_fake(modo)
+    arquivo = tmp_path / "mapa.opml"
+    arquivo.write_text('<opml><body><outline text="AD162"><outline text="AD172"/></outline></body></opml>')
+    e.executar(api, p, arquivo=arquivo)
+    api._enviar.assert_not_called()
+    chave = capsys.readouterr().out.split()[-1]
+    e.executar(api, p, confirmar=chave, arquivo=arquivo)
+    c, = api.campanhas()
+    grupos = api.adsets(c["id"])
+    assert len(grupos) == 2 and all(len(api.anuncios(g["id"])) == 2 for g in grupos)
+    assert sum(int(d.get("daily_budget", 0)) for d in docs.values()) == 9103
+    assert ("daily_budget" in c) == (modo == "CBO")
+    assert all(d.get("status", "PAUSED") == "PAUSED" for d in docs.values())
+    api._enviar.reset_mock()
+    e.executar(api, p, c["id"])
+    with pytest.raises(ValueError, match="existe"):
+        e.executar(api, p)
+    p.update(origem=c["id"], nome_origem=c["name"], objetivo_origem=c["objective"],
+             campanha=c["name"].replace("[ebook]", "[imagem]"))
+    for g, real in zip(p["conjuntos"], grupos):
+        g["origem_id"] = real["id"]
+    e.executar(api, p)
+    p["conjuntos"][1]["incluir"] = ["9"]
+    with pytest.raises(ValueError, match="Público"):
+        e.executar(api, p)
+    api._enviar.assert_not_called()
+
+
+def test_estrutura_retomada(capsys):
+    from scripts.ads import estrutura as e
+    p, api, docs = estrutura_fake()
+    e.executar(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    enviar = api._enviar.side_effect
+    def timeout(path, **dados):
+        resp = enviar(path, **dados)
+        if dados["name"] == "180D":
+            raise TimeoutError
+        return resp
+    api._enviar.side_effect = timeout
+    with pytest.raises(TimeoutError):
+        e.executar(api, p, confirmar=chave)
+    cid = api.campanhas()[0]["id"]
+    api._enviar.side_effect = enviar
+    api._enviar.reset_mock()
+    with pytest.raises(ValueError, match="alterada"):
+        e.executar(api, p, cid, chave)
+    e.executar(api, p, cid)
+    nova = capsys.readouterr().out.split()[-1]
+    e.executar(api, p, cid, nova)
+    assert api._enviar.call_count == 2
+    assert all(call.args[0].endswith("/ads") for call in api._enviar.call_args_list)
+
+
+def test_estrutura_bloqueios(tmp_path, capsys):
+    from scripts.ads import estrutura as e
+    p, api, docs = estrutura_fake()
+    arq = tmp_path / "mapa.txt"
+    arq.write_text("AD162 AD172 AD173")
+    with pytest.raises(ValueError, match="mapa"):
+        e.executar(api, p, arquivo=arq)
+    e.executar(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    docs["88"]["object_story_spec"]["link_data"]["message"] = "alterada"
+    with pytest.raises(ValueError, match="alterada"):
+        e.executar(api, p, confirmar=chave)
+    for g in p["conjuntos"]:
+        g.update(diaria="91.03", diaria_plano="91.03")
+    with pytest.raises(ValueError, match="Soma ABO"):
+        e.executar(api, p)
+    p["modo"] = "CBO"
+    with pytest.raises(ValueError, match="CBO"):
+        e.executar(api, p)
+    api._enviar.assert_not_called()
+
+
+def test_inventario_sem_aceite_e_capacidade(tmp_path, capsys):
+    from scripts.ads import estrutura as e
+    p, api, docs = estrutura_fake("CBO")
+    p.update(limite_pagina=10, em_uso=7, fonte_limite="painel simulado")
+    with pytest.raises(ValueError, match="excede"):
+        e.executar(api, p)
+    api._enviar.assert_not_called()
+    p["em_uso"] = 6
+    e.executar(api, p)
+    e.executar(api, p, confirmar=capsys.readouterr().out.split()[-1])
+    api._enviar.reset_mock()
+    mapa = tmp_path / "mapa.txt"
+    mapa.write_text("AD162 AD173")
+    p.update(origem=api.campanhas()[0]["id"], nome_origem=p["campanha"])
+    docs["88"]["object_story_spec"]["link_data"]["message"] = "Texto original"
+    dados = e.inventario(api, p, mapa)
+    assert dados["faltam"] == ["AD173"] and dados["fora_do_mapa"] == ["AD172"]
+    assert dados["referencias"]["88"]["texto"] == "Texto original"
+    assert len(dados["biblioteca"]) == 4
+    assert not any(a["cta_validado"] for a in dados["biblioteca"].values())
+    api._enviar.assert_not_called()
+
+
+def test_estrutura_verba_mudou_entre_conjuntos(capsys):
+    from scripts.ads import estrutura as e
+    p, api, docs = estrutura_fake()
+    e.executar(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    enviar = api._enviar.side_effect
+
+    def concorrente(path, **dados):
+        resposta = enviar(path, **dados)
+        if dados["name"] == "AD172 - novo":
+            docs[dados["adset_id"]]["daily_budget"] = "9103"
+        return resposta
+
+    api._enviar.side_effect = concorrente
+    with pytest.raises(ValueError, match="verba"):
+        e.executar(api, p, confirmar=chave)
+    assert len(api.adsets(api.campanhas()[0]["id"])) == 1

@@ -2,7 +2,7 @@
 titulo: "Arquitetura do Brabo Analytics — 2026-11-03"
 area: sistema
 status: vigente
-atualizado: 2026-12-15
+atualizado: 2026-12-18
 responde:
   - "como gerar token do ga4 com permissao de edicao"
   - "onde fica o monitor de boas-vindas no dia de abertura do carrinho"
@@ -54,7 +54,7 @@ relacionados:
 
 <!-- SUMARIO:INICIO -->
 
-> [!abstract]- Sumario - 114 itens (gerado por `scripts/check_docs.py --atualizar-mapa`)
+> [!abstract]- Sumario - 115 itens (gerado por `scripts/check_docs.py --atualizar-mapa`)
 >
 >
 > **Ano global do sistema (2026-10-22)**
@@ -475,6 +475,10 @@ relacionados:
 >
 >
 > **Prefixo PBC — Projeto Bancário (Caixa + BB) é o mesmo produto do PBB (2026-12-15)**
+>
+> - [[ARQUITETURA#18/12/2026 — Driver PostgreSQL e comparação de mídia|18/12/2026 — Driver PostgreSQL e comparação de mídia]]
+>
+> **Comparação por dia da etapa (18/12/2026)**
 >
 
 <!-- SUMARIO:FIM -->
@@ -3121,3 +3125,11 @@ O lançamento do BB de janeiro/27 passou a se chamar **PBC-JAN-27** ("Projeto Ba
 - Fora: `scripts/ads/padroes.py` (`MARCAS_PRODUTO`, `EXPERT_POR_PREFIXO`) tinha mudança de outra sessão sem commit em 15/12/26 e não foi tocado; falta incluir PBC lá.
 - Teste: `tests/test_prefixo_pbc.py`.
 - Banco: `dim_lancamentos`, `launch_config` (`lancamento_codigo`, `filtro_lancamento`), `debriefing_snapshot` e `eventos_trafego` renomeados para PBC-JAN-27. brabo-brain: pasta e arquivos `lancamentos/PBC-JAN-27/`.
+
+### 18/12/2026 — Driver PostgreSQL e comparação de mídia
+
+O requirements.txt inclui psycopg 3 com binário para URLs postgresql+psycopg e preserva psycopg2. scripts/efeito_acao.py avisa por plataforma quando uma janela tem menos datas distintas com gasto positivo que o solicitado. O aviso não altera totais nem comprova completude do ETL.
+
+## Comparação por dia da etapa (18/12/2026)
+
+scripts/comparar_etapas.py consulta o calendário operacional e as tabelas diárias do Analytics em transações somente leitura. O Brabo Tools o executa via performance.py medir-efeito-acao --etapa pre-quali ou captacao. Sem etapa permanece scripts/efeito_acao.py.

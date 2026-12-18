@@ -63,15 +63,17 @@ def listar_itens(codigo):
 
 def janela(conn, tabela, col_custo, col_conv, codigo, ini, fim, filtro):
     sql = ("select coalesce(sum(%s),0) custo, coalesce(sum(%s),0) conv, "
-           "coalesce(sum(impressions),0) impr, coalesce(sum(clicks),0) cli "
+           "coalesce(sum(impressions),0) impr, coalesce(sum(clicks),0) cli, "
+           "count(distinct case when %s > 0 then date end) dias_com_gasto "
            "from %s where lancamento_codigo = :cod and date >= :ini and date <= :fim"
-           % (col_custo, col_conv, tabela))
+           % (col_custo, col_conv, col_custo, tabela))
     par = {"cod": codigo, "ini": ini, "fim": fim}
     if filtro:
         sql += " and campaign_name ilike :f"
         par["f"] = "%" + filtro + "%"
     r = conn.execute(text(sql), par).one()
-    return {"custo": float(r[0]), "conv": float(r[1]), "impr": int(r[2]), "cli": int(r[3])}
+    return {"custo": float(r[0]), "conv": float(r[1]), "impr": int(r[2]), "cli": int(r[3]),
+            "dias_com_gasto": int(r[4])}
 
 
 def cpa(d):
@@ -115,6 +117,10 @@ def medir(codigo, data, dias, filtro):
             if not a["custo"] and not b["custo"]:
                 continue
             print("\n  %s" % nome)
+            if min(a["dias_com_gasto"], b["dias_com_gasto"]) < dias:
+                print("    ATENCAO: dias com gasto antes %d/%d e depois %d/%d. "
+                      "Exposicao incompleta. Nao atribua a variacao a acao."
+                      % (a["dias_com_gasto"], dias, b["dias_com_gasto"], dias))
             print("    %-12s %14s %14s   %s" % ("", "antes", "depois", "variacao"))
             for rot, ka in (("gasto", "custo"), ("conversoes", "conv"), ("cliques", "cli")):
                 va, vb = a[ka], b[ka]

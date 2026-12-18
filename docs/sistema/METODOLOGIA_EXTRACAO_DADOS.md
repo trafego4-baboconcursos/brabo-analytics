@@ -2,7 +2,7 @@
 titulo: "Metodologia de Extração e Atribuição de Dados por Lançamento"
 area: sistema
 status: vigente
-atualizado: 2026-11-26
+atualizado: 2026-12-18
 responde:
   - "como e medido o carregamento da pagina dos anuncios"
   - "o que e landing page view"
@@ -117,6 +117,9 @@ relacionados:
 >
 >
 > **Vendas por conjunto (Meta) e por grupo (Google) — CPA da /publicos (23/11/26)**
+>
+>
+> **Comparação por dia da etapa (18/12/2026)**
 >
 
 <!-- SUMARIO:FIM -->
@@ -586,3 +589,7 @@ Conferência em 18/11/26: Hotmart R$ 23.514.058 + TMB R$ 12.410.194 + Editora R$
 ## Vendas por conjunto (Meta) e por grupo (Google) — CPA da /publicos (23/11/26)
 
 A venda continua atribuída pela regra de sempre (comprador → lead por e-mail ou telefone → UTM do cadastro, com a UTM congelada). O que é novo é só o nível: a UTM escolhida é ligada ao conjunto/grupo pelo **nome da campanha (`utm_campaign`) e do conjunto (`utm_content`)**, comparados sem acento, caixa e pontuação; se o nome não casa (conjunto renomeado depois do clique), pelo **número do grupo dentro da campanha** (`04 - ...`); se a campanha falta, pelo nome do conjunto quando ele é único no lançamento. Só resposta única conta. CPA = gasto do conjunto/grupo no lançamento ÷ vendas ligadas a ele. As vendas atribuídas à plataforma que não acham conjunto ficam fora do CPA e aparecem como cobertura na tela (98–100% nos lançamentos ativos em 23/11/26). Detalhe em [[ARQUITETURA]], seção "CPA por conjunto (Facebook/Meta) e por grupo (Google) na `/publicos`".
+
+## Comparação por dia da etapa (18/12/2026)
+
+D1 é a abertura da etapa em launch_config. A data da ação inicia a janela posterior. Excluem-se hoje e dias futuros. Agrupar por plataforma, temperatura e tags do nome sem código e data. Tags não comprovam posicionamento real. O automático usa antes/depois quando há gasto positivo em cada dia, senão usa o equivalente mais recente dos últimos N lançamentos encerrados da etapa e mesmo produto. A média simples por indicador inclui apenas segmentos completos e fica indisponível se houver denominador zero em algum deles. PQ-1 prioriza CPV25 e CPV50. Google usa TrueView multiplicado pela taxa de quartil por linha, Meta usa quartis diretos e restringe Viram50% às linhas com alcance. CPA de plataforma não mede vendas. A comparação não isola causalidade.

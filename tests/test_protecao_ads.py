@@ -390,3 +390,112 @@ def test_replicar_conjuntos(capsys, interromper):
         versoes.executar(api, lote, chave)
         assert docs["33"]["adset_id"] == "23"
     assert docs["34"]["adset_id"] == "22"
+
+
+def test_subir_imagem_usa_adimages(tmp_path, monkeypatch):
+    from scripts.ads import meta as meta_mod
+    arq = tmp_path / "AD1 - teste.png"
+    arq.write_bytes(b"png")
+    chamadas = []
+
+    class Resp:
+        def __init__(self, corpo): self.corpo = corpo
+        def json(self): return self.corpo
+
+    def falso(metodo, url, tentativas=3, **kw):
+        chamadas.append((metodo, url, tentativas, kw))
+        return Resp(resposta["corpo"])
+
+    monkeypatch.setattr(meta_mod, "_http", falso)
+    api = Meta("offline")
+    resposta = {"corpo": {"images": {"AD1 - teste.png": {"hash": "abc123"}}}}
+    assert api.subir_imagem("act_9", arq) == "abc123"
+    metodo, url, tentativas, kw = chamadas[0]
+    assert (metodo, tentativas) == ("POST", 1) and url.endswith("/act_9/adimages") and "filename" in kw["files"]
+    resposta["corpo"] = {"error": {"code": 100, "message": "x"}}
+    with pytest.raises(meta_mod.MetaErro):
+        api.subir_imagem("act_9", arq)
+    resposta["corpo"] = {"images": {}}
+    with pytest.raises(RuntimeError):
+        api.subir_imagem("act_9", arq)
+    with pytest.raises(ValueError):
+        api.subir_imagem("act_9", tmp_path / "x.gif")
+
+
+def test_enviar_imagem_previa_assinatura_e_arquivo(tmp_path, capsys):
+    from scripts.ads import versoes
+    arq = tmp_path / "AD172.png"
+    arq.write_bytes(b"conteudo")
+    plano_img = dict(conta=pub.P.META_EXPERTS["mateus"]["conta"], lancamento="PI-JAN-27", imagem=str(arq))
+    api = Meta("offline")
+    api.subir_imagem = Mock(return_value="h1")
+    api.get = Mock(return_value={"data": [{"hash": "h1"}]})
+    versoes.enviar_imagem(api, plano_img)
+    api.subir_imagem.assert_not_called()
+    chave = capsys.readouterr().out.split()[-1]
+    with pytest.raises(ValueError, match="alterada"):
+        versoes.enviar_imagem(api, plano_img, "errada")
+    arq.write_bytes(b"outro conteudo")
+    with pytest.raises(ValueError):
+        versoes.enviar_imagem(api, plano_img, chave)
+    arq.write_bytes(b"conteudo")
+    assert versoes.enviar_imagem(api, plano_img, chave) == "h1"
+    api.subir_imagem.assert_called_once()
+    plano_img["conta"] = "act_1"
+    with pytest.raises(ValueError):
+        versoes.enviar_imagem(api, plano_img)
+
+
+@pytest.mark.parametrize("mudanca", ["nenhuma", "arquivo", "texto", "status", "destino", "retorno"])
+def test_plano_integrado(tmp_path, capsys, mudanca):
+    from scripts.ads import versoes
+    p = plano_imagem()
+    api, docs = cliente(p, imagem=True)
+    pub.executar(api, p)
+    pub.executar(api, p, confirmar=capsys.readouterr().out.split()[-1])
+    del docs["33"]
+    api._enviar.reset_mock()
+    api.anuncios = lambda *args, **kwargs: []
+    arq = tmp_path / "AD172.png"
+    arq.write_bytes(b"arquivo aprovado")
+    p = {k: v for k, v in p.items() if k not in ("creative_id", "diaria")}
+    p.update(campanha_id="11", conjunto_id="22", imagem=str(arq),
+             object_story_spec=dict(link_data=dict(link=p["url"], message="legenda original")))
+    lote = dict(anuncios=[p])
+    original = api.get
+    api.get = lambda id, **kw: ({"data":[{"hash":"h1"}]} if id.endswith("/adimages") else original(id, **kw))
+    api.subir_imagem = Mock(return_value="h1")
+
+    def criar(conta, nome, expert, object_story_spec):
+        assert object_story_spec["link_data"]["image_hash"] == "h1"
+        docs["88"]["object_story_spec"].update(deepcopy(object_story_spec))
+        if mudanca == "retorno":
+            docs["88"]["object_story_spec"]["link_data"]["message"] = "outra"
+        return "88"
+
+    api.criar_criativo = Mock(side_effect=criar)
+    versoes.executar(api, lote)
+    chave = capsys.readouterr().out.split()[-1]
+    api.subir_imagem.assert_not_called()
+    api.criar_criativo.assert_not_called()
+    api._enviar.assert_not_called()
+    if mudanca == "arquivo":
+        arq.write_bytes(b"novo")
+    if mudanca == "texto":
+        p["object_story_spec"]["link_data"]["message"] = "nova"
+    if mudanca == "status":
+        p["status"] = "ACTIVE"
+    if mudanca == "destino":
+        docs["22"]["daily_budget"] = "1"
+    if mudanca != "nenhuma":
+        with pytest.raises(ValueError):
+            versoes.executar(api, lote, chave)
+        api._enviar.assert_not_called()
+        if mudanca != "retorno":
+            api.subir_imagem.assert_not_called()
+        return
+    versoes.executar(api, lote, chave)
+    api.subir_imagem.assert_called_once_with(p["conta"], arq, dados=b"arquivo aprovado")
+    api.criar_criativo.assert_called_once()
+    api._enviar.assert_called_once()
+    assert docs["33"]["status"] == "PAUSED"

@@ -1,6 +1,8 @@
 """Prepare um criativo ou adicione anúncios pausados em conjuntos existentes."""
 import argparse
+from copy import deepcopy
 from datetime import datetime
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -33,7 +35,7 @@ def conferir_conteudo(esperado, real):
         exigir(real == esperado, "Conteúdo do criativo divergente")
 
 
-def preparar(api, p, confirmar=None):
+def modelo_peca(p):
     expert = contexto(p)
     e = P.META_EXPERTS[expert]
     spec = p["object_story_spec"]
@@ -42,18 +44,71 @@ def preparar(api, p, confirmar=None):
     oss = dict(page_id=e["page_id"], instagram_user_id=e["instagram_user_id"], **spec)
     modelo = dict(id="0", account_id=p["conta"][4:], object_story_spec=oss, url_tags=P.UTM_META)
     pub.validar_criativo(dict(p, creative_id="0"), modelo, expert, existente=True)
+    return modelo
+
+
+def preparar(api, p, confirmar=None):
+    modelo = modelo_peca(p)
+    oss = modelo["object_story_spec"]
     chave = assinatura(["criativo", p, modelo])
     print("Criar somente criativo", p["conta"], p["lancamento"], p["anuncio"], oss)
     if confirmar is None:
         print("Prévia sem escrita. Após aprovação use --confirmar", chave)
         return
     exigir(confirmar == chave, "Prévia alterada")
+    return criar_peca(api, p)["id"]
+
+
+def criar_peca(api, p):
+    modelo_peca(p)
+    expert = contexto(p)
+    spec = p["object_story_spec"]
     novo = api.criar_criativo(p["conta"], p["anuncio"], expert, object_story_spec=spec)
-    print("creative_id", novo)
+    print("creative_id", novo, flush=True)
     cr = api.get(identificador(novo), fields=pub.CRIATIVO)
     pub.validar_criativo(dict(p, creative_id=novo), cr, expert, existente=True)
     conferir_conteudo(spec, cr["object_story_spec"])
+    return cr
+
+
+def enviar_imagem(api, p, confirmar=None):
+    """Sobe uma imagem local à biblioteca da conta. Prévia por padrão; a assinatura prende o conteúdo do arquivo."""
+    contexto(dict(p, anuncio=p.get("anuncio", "AD0")))
+    arquivo, dados, sha = ler_imagem(p)
+    chave = assinatura(["imagem", p["conta"], p["lancamento"], arquivo.name, sha])
+    print("Subir imagem na biblioteca", p["conta"], p["lancamento"], arquivo.name, len(dados), "bytes sha256", sha)
+    if confirmar is None:
+        print("Prévia sem escrita. Após aprovação use --confirmar", chave)
+        return
+    exigir(confirmar == chave, "Prévia alterada")
+    exigir(hashlib.sha256(arquivo.read_bytes()).hexdigest() == sha, "Arquivo mudou")
+    return subir(api, p, arquivo, dados)
+
+
+def subir(api, p, arquivo, dados):
+    novo = api.subir_imagem(p["conta"], arquivo, dados=dados)
+    print("image_hash", novo, flush=True)
+    lido = api.get(p["conta"] + "/adimages", hashes=[novo], fields="hash,name").get("data", [])
+    exigir(any(i.get("hash") == novo for i in lido), "Imagem não aparece na biblioteca")
     return novo
+
+
+def ler_imagem(p):
+    arquivo = Path(p["imagem"])
+    exigir(arquivo.suffix.lower() in (".png", ".jpg", ".jpeg") and arquivo.is_file(), "Imagem inexistente ou formato inválido")
+    dados = arquivo.read_bytes()
+    exigir(0 < len(dados) <= 30 * 1024 * 1024, "Tamanho de imagem inválido")
+    sha = hashlib.sha256(dados).hexdigest()
+    return arquivo, dados, sha
+
+
+def com_hash(p, valor):
+    item = deepcopy(p)
+    link = item["object_story_spec"].get("link_data")
+    exigir(link and not ({"child_attachments", "picture", "image_hash"} & link.keys()),
+           "Para imagem local use link_data simples sem image_hash ou picture")
+    link["image_hash"] = valor
+    return item
 
 
 def ler(api, p):
@@ -66,8 +121,13 @@ def ler(api, p):
                and obj["status"] in ("ACTIVE", "PAUSED"), "Destino divergente")
     exigir(s["campaign_id"] == cid and f'[{p["lancamento"]}]' in c["name"], "Vínculo divergente")
     exigir(pub.horario(s["end_time"]) > datetime.now(pub.BR), "Conjunto encerrado")
-    cr = api.get(identificador(p["creative_id"]), fields=pub.CRIATIVO)
-    pub.validar_criativo(p, cr, expert, existente=True)
+    if "object_story_spec" in p:
+        item = com_hash(p, "sha256:" + ler_imagem(p)[2]) if "imagem" in p else p
+        cr = modelo_peca(item)
+    else:
+        exigir("imagem" not in p, "Imagem local exige object_story_spec")
+        cr = api.get(identificador(p["creative_id"]), fields=pub.CRIATIVO)
+        pub.validar_criativo(p, cr, expert, existente=True)
     oss = cr["object_story_spec"]
     if s["optimization_goal"] == "THRUPLAY" or s.get("destination_type") == "ON_VIDEO":
         exigir(oss.get("video_data"), "Conjunto exclusivo de vídeo")
@@ -83,21 +143,24 @@ def ler(api, p):
 
 
 def executar(api, plano, confirmar=None):
+    exigir(not ({"status", "daily_budget", "lifetime_budget", "ativar"} & plano.keys()),
+           "Ativação e verba exigem fluxo separado")
     itens = plano["anuncios"]
     exigir(isinstance(itens, list) and itens, "Lista vazia")
     exigir(len(itens) == 1 or plano.get("revisao_piloto", "").strip(), "Revise o piloto antes do lote")
     bases = []
     vistos = set()
     for p in itens:
-        exigir("object_story_spec" not in p, "Prepare o criativo separadamente")
+        exigir(not ({"status", "daily_budget", "lifetime_budget", "ativar"} & p.keys()),
+               "Este plano só adiciona anúncios pausados")
         c, s, cr, ads = ler(api, p)
-        for campo in ("anuncio", "creative_id"):
-            chave = (s["id"], campo, p[campo].strip().casefold())
+        for campo, valor in (("anuncio", p["anuncio"]), ("creative_id", p.get("creative_id", assinatura(cr)))):
+            chave = (s["id"], campo, valor.strip().casefold())
             exigir(chave not in vistos, "Duplicata no lote")
             vistos.add(chave)
         bases.append((c, s, cr, ads))
         print("Adicionar PAUSED", p["conta"], c["name"], c["id"], c["objective"], s["name"], s["id"],
-              s["optimization_goal"], p["anuncio"], cr["id"], p.get("url") or p["post_testado"],
+              s["optimization_goal"], p["anuncio"], p.get("creative_id", "CRIAR"), p.get("imagem", ""), p.get("url") or p["post_testado"],
               "Preservar anterior", p.get("anterior_id"), cr["object_story_spec"])
     chave = assinatura(["anuncios", plano, bases])
     if confirmar is None:
@@ -111,6 +174,17 @@ def executar(api, plano, confirmar=None):
         esperado = sorted(ads + anteriores, key=lambda a: a["id"])
         exigir(ler(api, p) == (c, s, cr, esperado), "Conjunto mudou durante o lote")
         expert = contexto(p)
+        if "object_story_spec" in p:
+            item = p
+            if "imagem" in p:
+                arquivo, dados, sha = ler_imagem(p)
+                exigir("sha256:" + sha == cr["object_story_spec"]["link_data"]["image_hash"], "Arquivo mudou")
+                item = com_hash(p, subir(api, p, arquivo, dados))
+            cr = criar_peca(api, item)
+            p = dict(p, creative_id=cr["id"])
+            p.pop("object_story_spec")
+            p.pop("imagem", None)
+            exigir(ler(api, p) == (c, s, cr, esperado), "Destino ou criativo mudou antes do anúncio")
         aid = api._criar_anuncio_pausado(p["conta"], sid, p["anuncio"], cr["id"], expert)
         print("Anúncio", aid, "conjunto", sid, flush=True)
         pub.conferir_anuncio(api, p, sid, aid, expert)
@@ -121,12 +195,14 @@ def executar(api, plano, confirmar=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plano", type=Path)
-    parser.add_argument("--criativo", action="store_true")
+    modo = parser.add_mutually_exclusive_group()
+    modo.add_argument("--criativo", action="store_true")
+    modo.add_argument("--imagem", action="store_true")
     parser.add_argument("--confirmar")
     args = parser.parse_args()
     try:
         plano = json.loads(args.plano.read_text(encoding="utf-8-sig"))
-        (preparar if args.criativo else executar)(Meta(), plano, args.confirmar)
+        (preparar if args.criativo else enviar_imagem if args.imagem else executar)(Meta(), plano, args.confirmar)
     except Exception as exc:
         print("Interrompido. Reconcilie IDs antes de repetir.",
               str(exc) if type(exc) is ValueError else type(exc).__name__)

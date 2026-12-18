@@ -116,6 +116,21 @@ class Meta:
             raise ValueError("Use scripts.ads.publicacao ou scripts.ajustar_verba_lista")
         return self._enviar(caminho, **dados)
 
+    def subir_imagem(self, conta: str, arquivo, *, dados=None) -> str:
+        """Envia um PNG/JPG para a biblioteca de imagens da conta (adimages) e devolve o image_hash."""
+        arquivo = Path(arquivo)
+        if arquivo.suffix.lower() not in (".png", ".jpg", ".jpeg") or not arquivo.is_file():
+            raise ValueError("Informe um arquivo PNG ou JPG existente")
+        # Timeout de escrita é ambíguo: sem nova tentativa; a imagem é idempotente por conteúdo (mesmo hash).
+        r = _http("POST", f"{self.base}/{conta}/adimages", tentativas=1, data={"access_token": self.token},
+                  files={"filename": (arquivo.name, dados if dados is not None else arquivo.read_bytes())}, timeout=180).json()
+        if "error" in r:
+            raise MetaErro(f"{conta}/adimages", r["error"])
+        imagens = list((r.get("images") or {}).values())
+        if len(imagens) != 1 or not imagens[0].get("hash"):
+            raise RuntimeError("Resposta inesperada do adimages")
+        return imagens[0]["hash"]
+
     def _enviar(self, caminho, **dados):
         # Um timeout de escrita é ambíguo. Não repetir a criação ou o ajuste.
         r = _http("POST", f"{self.base}/{caminho.lstrip('/')}", tentativas=1,

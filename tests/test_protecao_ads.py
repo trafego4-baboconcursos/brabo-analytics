@@ -30,12 +30,13 @@ def plano():
                 url="https://example.org/ebook", cta_validado=True)
 
 
-def cliente(p):
+def cliente(p, imagem=False):
     api = Meta("offline")
     expert = pub.P.META_EXPERTS["mateus"]
+    conteudo = ({"link_data": {"link": p["url"], "image_hash": "h", "call_to_action": {"type": "LEARN_MORE", "value": {"link": p["url"]}}}}
+                if imagem else {"video_data": {"video_id":"5","call_to_action":{"value":{"link":p["url"]}}}})
     docs = {"88":dict(id="88", account_id=p["conta"][4:], url_tags=pub.P.UTM_META,
-                      object_story_spec=dict(page_id=expert["page_id"],
-                         video_data={"video_id":"5","call_to_action":{"value":{"link":p["url"]}}}))}
+                      object_story_spec=dict(page_id=expert["page_id"], **conteudo))}
     api.get = lambda id, **kw: deepcopy(docs[id])
     api.campanhas = lambda *args: []
     api.adsets = lambda *args, **kw: [{"id":"22"}]
@@ -226,3 +227,166 @@ def test_google_previa_e_releitura(capsys):
     verba.executar(p,None,g,chave)
     assert budget["amountMicros"] == "80000000"
     assert g._nao_video.call_count == 4
+
+
+def plano_imagem():
+    p = plano()
+    dt = datetime.fromisoformat(p["inicio"])
+    p.update(formato="imagem_trafego", posicionamento="feed", anuncio="AD162 - teste imagem",
+             campanha=f"[MA][pré-qualificação][frio][tráfego][ebook][PI-JAN-27][{dt:%d.%m.%y}]")
+    return p
+
+
+def test_imagem_trafego_cria_pausado(capsys):
+    p = plano_imagem()
+    api, docs = cliente(p, imagem=True)
+    pub.executar(api, p)
+    api._enviar.assert_not_called()
+    chave = capsys.readouterr().out.split()[-1]
+    pub.executar(api, p, confirmar=chave)
+    assert docs["11"]["objective"] == "OUTCOME_TRAFFIC"
+    assert (docs["22"]["optimization_goal"], docs["22"]["destination_type"]) == ("LANDING_PAGE_VIEWS", "WEBSITE")
+    assert "promoted_object" not in docs["22"] and docs["22"]["targeting"]["facebook_positions"] == ["feed"]
+    assert all(docs[id]["status"] == "PAUSED" for id in ("11", "22", "33"))
+    assert not any(call.kwargs.get("status") == "ACTIVE" for call in api._enviar.call_args_list)
+
+
+@pytest.mark.parametrize("erro", ["reels", "sem_tag", "video", "sem_url", "comentarios", "carrossel"])
+def test_imagem_trafego_bloqueia(erro):
+    p = plano_imagem()
+    api, docs = cliente(p, imagem=erro != "video")
+    if erro == "reels":
+        p["posicionamento"] = "reels"
+    elif erro == "sem_tag":
+        p["campanha"] = p["campanha"].replace("[tráfego]", "[imagem]")
+    elif erro == "sem_url":
+        p["url"] = "http://exemplo.org"
+    elif erro == "comentarios":
+        p["usa_comentarios"] = True
+    elif erro == "carrossel":
+        docs["88"]["object_story_spec"]["link_data"]["child_attachments"] = [{}]
+    with pytest.raises(ValueError):
+        pub.executar(api, p)
+    api._enviar.assert_not_called()
+
+
+def test_tag_trafego_so_no_formato_imagem():
+    p = plano()
+    p["campanha"] = p["campanha"].replace("[reels]", "[reels][tráfego]")
+    api, docs = cliente(p)
+    with pytest.raises(ValueError, match="tráfego"):
+        pub.executar(api, p)
+
+
+def test_alvo_aceita_so_o_padrao_de_semelhante_do_meta():
+    esperado = {"custom_audiences": [{"id": "1"}], "excluded_custom_audiences": [{"id": "2"}], "age_min": 25}
+    real = {"custom_audiences": [{"id": "1"}], "excluded_custom_audiences": [{"id": "2"}], "age_min": 25,
+            "targeting_relaxation_types": {"lookalike": 1, "custom_audience": 0}}
+    pub.conferir_alvo(real, esperado)
+    real["targeting_relaxation_types"] = {"lookalike": 1, "custom_audience": 1}
+    with pytest.raises(ValueError, match="adicional"):
+        pub.conferir_alvo(real, esperado)
+
+
+def test_retomar_apenas_anuncio(capsys):
+    p, api, docs = piloto(capsys)
+    del docs["33"]
+    api.anuncios = lambda *args, **kw: [{"id":"33"}] if "33" in docs else []
+    ids = ["11", "22"]
+    pub.executar(api, p, retomar=ids)
+    chave = capsys.readouterr().out.split()[-1]
+    api._enviar.assert_not_called()
+    docs["22"]["daily_budget"] = "1"
+    with pytest.raises(ValueError):
+        pub.executar(api, p, retomar=ids, confirmar=chave)
+    docs["22"]["daily_budget"] = pub.montar(p)[2]["daily_budget"]
+    pub.executar(api, p, retomar=ids, confirmar=chave)
+    with pytest.raises(ValueError):
+        pub.executar(api, p, retomar=ids, confirmar=chave)
+    api._enviar.assert_called_once()
+    assert docs["33"]["status"] == "PAUSED"
+
+
+@pytest.mark.parametrize("cbo", [True, False])
+def test_versao_preserva_ativos(capsys, cbo):
+    from scripts.ads import versoes
+    p, api, docs = piloto(capsys)
+    docs["44"] = docs.pop("33")
+    docs["44"]["id"] = "44"
+    for i in ("11","22","44"):
+        docs[i]["status"] = "ACTIVE"
+    if cbo:
+        docs["11"]["daily_budget"] = docs["22"].pop("daily_budget")
+    antes = deepcopy(docs)
+    api.anuncios = lambda *args, **kw: [deepcopy(a) for a in docs.values() if "adset_id" in a]
+    docs["89"] = dict(docs["88"], id="89")
+    p.update(campanha_id="11", conjunto_id="22", anterior_id="44", anuncio="AD348 - v2", creative_id="89")
+    lote = dict(anuncios=[p])
+    versoes.executar(api, lote)
+    chave = capsys.readouterr().out.split()[-1]
+    with pytest.raises(ValueError):
+        versoes.executar(api, dict(anuncios=[p,p], revisao_piloto="ok"))
+    docs["44"]["status"] = "PAUSED"
+    with pytest.raises(ValueError):
+        versoes.executar(api, lote, chave)
+    docs["44"]["status"] = "ACTIVE"
+    api._enviar.assert_not_called()
+    versoes.executar(api, lote, chave)
+    assert all(docs[k] == v for k,v in antes.items())
+    assert docs["33"]["status"] == "PAUSED"
+    with pytest.raises(ValueError):
+        versoes.executar(api, lote, chave)
+    api._enviar.assert_called_once()
+
+
+def test_criativo_carrossel(capsys):
+    from scripts.ads import versoes
+    p = plano()
+    api, docs = cliente(p)
+    p.pop("creative_id")
+    card = dict(link=p["url"], image_hash="a")
+    p["object_story_spec"] = dict(link_data=dict(link=p["url"], child_attachments=[card,dict(card,image_hash="b")]))
+    def criar(conta, nome, expert, object_story_spec):
+        docs["88"]["object_story_spec"].pop("video_data")
+        docs["88"]["object_story_spec"].update(object_story_spec)
+        return "88"
+    api.criar_criativo = Mock(side_effect=criar)
+    versoes.preparar(api,p)
+    chave = capsys.readouterr().out.split()[-1]
+    api.criar_criativo.assert_not_called()
+    assert versoes.preparar(api,p,chave) == "88"
+    card["link"] = "https://example.org/outra"
+    with pytest.raises(ValueError):
+        versoes.preparar(api,p)
+    api.criar_criativo.assert_called_once()
+
+
+@pytest.mark.parametrize("interromper", [False, True])
+def test_replicar_conjuntos(capsys, interromper):
+    from scripts.ads import versoes
+    p, api, docs = piloto(capsys)
+    del docs["33"]
+    docs["23"] = dict(docs["22"], id="23", name="Outro")
+    api.anuncios = lambda *args, **kw: []
+    p.update(campanha_id="11", conjunto_id="22")
+    lote = dict(anuncios=[p, dict(p, conjunto_id="23", conjunto="Outro")], revisao_piloto="ok")
+    versoes.executar(api, lote)
+    chave = capsys.readouterr().out.split()[-1]
+    enviar = api._enviar.side_effect
+    def aplicar(path, **kwargs):
+        resp = enviar(path, **kwargs)
+        if kwargs["adset_id"] == "22":
+            docs["34"] = docs.pop("33")
+            docs["34"]["id"] = resp["id"] = "34"
+            if interromper:
+                docs["23"]["status"] = "ACTIVE"
+        return resp
+    api._enviar.side_effect = aplicar
+    if interromper:
+        with pytest.raises(ValueError, match="mudou"):
+            versoes.executar(api, lote, chave)
+        api._enviar.assert_called_once()
+    else:
+        versoes.executar(api, lote, chave)
+        assert docs["33"]["adset_id"] == "23"
+    assert docs["34"]["adset_id"] == "22"

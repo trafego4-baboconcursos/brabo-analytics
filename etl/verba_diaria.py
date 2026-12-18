@@ -6,7 +6,7 @@ Aplica TODO plano `config/orcamentos/*.json` cujo `aplicar_em` é hoje, com `scr
 Os planos são baixados da `main` do repositório (público) para uma pasta temporária, assim um plano novo vale
 sem redeploy do scheduler. Só entra arquivo `*.json` da pasta `config/orcamentos`, com URL do próprio repositório,
 e o plano ainda passa por `ler_plano` (formato) antes de qualquer chamada às plataformas. Se o download falhar,
-usa os planos que foram na imagem. Aplicar duas vezes o mesmo plano é seguro (valores absolutos).
+usa os planos que foram na imagem. A assinatura confirmacao_previa é obrigatória. Diferenças de base interrompem o lote.
 """
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ def aplicar_verba_do_dia(hoje: dt.date | None = None, baixar: bool = True, get=_
         falhas.extend(barrados)
         for p in planos:
             try:
-                r = rodar([sys.executable, "-m", "scripts.ajustar_verba_lista", "--arquivo", str(p)],
+                r = rodar([sys.executable, "-m", "scripts.ajustar_verba_lista", "--agendado", "--arquivo", str(p)],
                           capture_output=True, text=True, encoding="utf-8", errors="ignore",
                           timeout=TIMEOUT_PLANO_S, cwd=str(RAIZ))
             except subprocess.TimeoutExpired:

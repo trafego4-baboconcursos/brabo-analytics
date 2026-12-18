@@ -107,7 +107,13 @@ class Google:
     def mutar(self, conta: str, recurso: str, operacoes: list[dict], validar: bool = False) -> list[dict]:
         """`recurso` = campaigns, adGroups, adGroupAds, campaignBudgets, audiences, userLists…
         `validar=True` confere o pedido sem gravar nada (bom para piloto)."""
-        r = _http("POST", self._url(conta, f"{recurso}:mutate"), headers=self._headers(), timeout=120,
+        if recurso == "campaignBudgets" and not validar:
+            raise ValueError("Use scripts.ajustar_verba_lista")
+        return self._mutar(conta, recurso, operacoes, validar)
+
+    def _mutar(self, conta, recurso, operacoes, validar=False):
+        r = _http("POST", self._url(conta, f"{recurso}:mutate"), tentativas=1,
+                  headers=self._headers(), timeout=120,
                           json={"operations": operacoes, "validateOnly": validar})
         if r.status_code != 200:
             raise GoogleErro(f"{recurso}:mutate {conta}", r.json())
@@ -166,17 +172,39 @@ class Google:
                                               "updateMask": "status"} for a in ads])
         return {"grupos": len(grupos), "anuncios": len(ads)}
 
-    def definir_verba_diaria(self, conta: str, campanha_id: str, reais: float) -> None:
-        c = self._nao_video(conta, campanha_id)
-        b = c["campaignBudget"]
+    def _validar_verba(self, plano, alvo):
+        c = self._nao_video(plano["conta"], plano["id"])
+        camp, b = c["campaign"], c["campaignBudget"]
+        if camp["name"] != plano["nome"] or camp["status"] not in ("ENABLED", "PAUSED"):
+            raise ValueError("Identidade ou status do Google divergente")
         if b.get("explicitlyShared") or int(b.get("referenceCount", 1)) > 1:
-            raise RuntimeError(f"{campanha_id}: orçamento compartilhado — separar antes (regra: orçamento próprio)")
-        if (c["campaign"].get("advertisingChannelType") == "DEMAND_GEN"
-                and c["campaign"].get("biddingStrategyType") == "TARGET_CPA" and reais < P.DEMAND_GEN_TCPA_MINIMO):
-            raise ValueError(f"Demand Gen com tCPA: mínimo R$ {P.DEMAND_GEN_TCPA_MINIMO}/dia")
-        self.mutar(conta, "campaignBudgets", [{"update": {"resourceName": b["resourceName"],
-                                                           "amountMicros": str(round(reais * 1_000_000))},
+            raise ValueError("Orçamento compartilhado")
+        if (camp.get("advertisingChannelType") == "DEMAND_GEN"
+                and camp.get("biddingStrategyType") == "TARGET_CPA" and alvo < P.DEMAND_GEN_TCPA_MINIMO * 100):
+            raise ValueError("Demand Gen abaixo do mínimo de tCPA")
+        for chave, valor in (("status", camp["status"]), ("orcamento_id", b["resourceName"])):
+            if plano.setdefault(chave, valor) != valor:
+                raise ValueError("Status ou orçamento Google mudou")
+        valor, resto = divmod(int(b["amountMicros"]), 10000)
+        if resto:
+            raise ValueError("Orçamento atual tem fração de centavo")
+        return valor, b["resourceName"]
+
+    def ler_verba(self, plano, alvo):
+        return self._validar_verba(plano, alvo)[0]
+
+    def definir_verba_diaria(self, conta, campanha_id, reais, *, plano, antes):
+        from scripts.ads.verba import centavos
+        alvo = centavos(reais)
+        atual, recurso = self._validar_verba(plano, alvo)
+        if (campanha_id != plano["id"] or conta != plano["conta"]
+                or alvo != centavos(plano["valor"]) or atual != antes):
+            raise ValueError("Base Google alterada. Refaça a prévia.")
+        self._mutar(conta, "campaignBudgets", [{"update": {"resourceName": recurso,
+                                                           "amountMicros": str(alvo * 10000)},
                                                 "updateMask": "amount_micros"}])
+        if self.ler_verba(plano, alvo) != alvo:
+            raise RuntimeError("Google não confirmou a verba")
 
     # ------------------------------------------------------------------ públicos
     def corrigir_duracao_listas(self, conta: str, contem: str) -> list[str]:

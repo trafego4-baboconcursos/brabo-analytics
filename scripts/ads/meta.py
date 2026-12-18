@@ -111,7 +111,14 @@ class Meta:
         return out
 
     def post(self, caminho: str, **dados) -> dict:
-        r = _http("POST", f"{self.base}/{caminho.lstrip('/')}",
+        if ({"daily_budget", "lifetime_budget"} & dados.keys() or dados.get("status") == "ACTIVE"
+                or caminho.rstrip("/").split("/")[-1] in {"ads", "campaigns", "adsets", "copies"}):
+            raise ValueError("Use scripts.ads.publicacao ou scripts.ajustar_verba_lista")
+        return self._enviar(caminho, **dados)
+
+    def _enviar(self, caminho, **dados):
+        # Um timeout de escrita é ambíguo. Não repetir a criação ou o ajuste.
+        r = _http("POST", f"{self.base}/{caminho.lstrip('/')}", tentativas=1,
                           data={"access_token": self.token, **_serializar(dados)}, timeout=180).json()
         if "error" in r:
             raise MetaErro(caminho, r["error"])
@@ -166,7 +173,8 @@ class Meta:
     # ------------------------------------------------------------------ status, verba, datas
     def definir_status(self, campanha_id: str, status: str) -> dict:
         """ACTIVE/PAUSED na campanha, em todos os conjuntos e em todos os anúncios (status não cascateia)."""
-        assert status in ("ACTIVE", "PAUSED")
+        if status != "PAUSED":
+            raise ValueError("Ativação exige revisão via scripts.ads.publicacao")
         self.post(campanha_id, status=status)
         adsets = self.listar(f"{campanha_id}/adsets", fields="id")
         for a in adsets:
@@ -181,15 +189,29 @@ class Meta:
             raise RuntimeError(f"{campanha_id}: status {status} não aplicou em {errados or 'campanha'}")
         return {"conjuntos": len(adsets), "anuncios": len(ads)}
 
-    def definir_verba_diaria(self, campanha_id: str, reais: float) -> None:
-        """CBO diário da campanha. Abaixo do mínimo o Meta recusa — a exceção explica."""
-        if reais < P.META_CBO_MINIMO:
-            raise ValueError(f"R$ {reais:.2f}/dia está abaixo do mínimo do CBO (~R$ {P.META_CBO_MINIMO:.0f})")
-        self.post(campanha_id, daily_budget=str(round(reais * 100)))
+    def ler_verba(self, plano, alvo):
+        conta = str(plano.get("conta", ""))
+        if not re.fullmatch(r"act_[0-9]+", conta) or alvo < round(P.META_CBO_MINIMO * 100):
+            raise ValueError("Conta Meta ausente ou CBO abaixo do mínimo")
+        r = self.get(plano["id"], fields="id,name,account_id,daily_budget,status")
+        if (r["id"] != plano["id"] or "act_" + r["account_id"] != conta or r["name"] != plano["nome"]
+                or r["status"] not in ("ACTIVE", "PAUSED") or not int(r.get("daily_budget") or 0)):
+            raise ValueError("Identidade ou CBO da campanha Meta divergente")
+        if plano.get("status", r["status"]) != r["status"]:
+            raise ValueError("Status Meta mudou")
+        plano["status"] = r["status"]
+        return int(r["daily_budget"])
+
+    def definir_verba_diaria(self, campanha_id, reais, *, plano, antes):
+        from scripts.ads.verba import centavos
+        alvo = centavos(reais)
+        if (campanha_id != plano["id"] or alvo != centavos(plano["valor"])
+                or self.ler_verba(plano, alvo) != antes):
+            raise ValueError("Base Meta alterada. Refaça a prévia.")
+        self._enviar(campanha_id, daily_budget=str(alvo))
         time.sleep(4)
-        lido = int(self.get(campanha_id, fields="daily_budget")["daily_budget"]) / 100
-        if abs(lido - reais) > 0.02:
-            raise RuntimeError(f"{campanha_id}: verba lida R$ {lido} ≠ R$ {reais}")
+        if self.ler_verba(plano, alvo) != alvo:
+            raise RuntimeError("Meta não confirmou a verba")
 
     def definir_fim(self, campanha_id: str, fim_iso: str) -> int:
         """Fim da campanha (stop_time) e de todos os conjuntos (end_time) — o que vale para entrega é o do
@@ -292,11 +314,13 @@ class Meta:
                       asset_feed_spec=asset_feed_spec, url_tags=P.UTM_META)
         return r["id"]
 
-    def criar_anuncio(self, conta: str, adset_id: str, nome: str, creative_id: str, expert: str,
+    def _criar_anuncio_pausado(self, conta: str, adset_id: str, nome: str, creative_id: str, expert: str,
                       status: str = "PAUSED") -> str:
         """Anúncio com o pixel do expert no tracking_specs — obrigatório mesmo reaproveitando creative_id."""
         pixel = P.META_EXPERTS[expert]["pixel_id"]
-        r = self.post(f"{conta}/ads", name=nome, adset_id=adset_id, status=status,
+        if status != "PAUSED":
+            raise ValueError("Anúncio novo deve sair pausado")
+        r = self._enviar(f"{conta}/ads", name=nome, adset_id=adset_id, status=status,
                       creative={"creative_id": creative_id},
                       tracking_specs=[{"action.type": ["offsite_conversion"], "fb_pixel": [pixel]}])
         return r["id"]

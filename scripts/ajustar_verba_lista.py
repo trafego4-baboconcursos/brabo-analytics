@@ -1,22 +1,10 @@
-"""Aplica a verba diária de uma lista de campanhas (Meta + Google) e confere relendo da plataforma.
+"""Ajusta verbas diárias por lista com prévia obrigatória.
 
-A lista vive em config/orcamentos/<ARQUIVO>.json (rastreado pelo git — não pode ficar em pasta ignorada, senão o
-GitHub Actions não enxerga; ver memória feedback_git_ignore_breaks_automation):
-
-    {"aplicar_em": "2026-10-09",
-     "campanhas": [{"plataforma": "meta"|"google", "conta": "<customer id, só Google>", "id": "...", "nome": "...", "valor": 1136.0}]}
-
-Uso:
-    python -m scripts.ajustar_verba_lista --arquivo config/orcamentos/BV-26-captacao-v2.json --dry-run   # só lê e compara
-    python -m scripts.ajustar_verba_lista --arquivo config/orcamentos/BV-26-captacao-v2.json             # aplica (só na data do plano)
-    python -m scripts.ajustar_verba_lista --arquivo ... --forcar                                          # aplica em qualquer dia
-
-Regras:
-- só aplica no dia `aplicar_em` (fuso de Brasília): um cron anual não pode repetir a verba de outro dia;
-- **sai com código 1 se qualquer campanha falhar** (erro de API ou valor lido ≠ valor pedido), para o job do GitHub ficar vermelho;
-- Meta: CBO na campanha (`Meta.definir_verba_diaria`); Google: orçamento próprio (`Google.definir_verba_diaria`, que recusa orçamento
-  compartilhado e campanha VIDEO).
-Precisa de META_ACCESS_TOKEN e GOOGLE_ADS_* no ambiente (.env local ou secrets do Actions).
+python -m scripts.ajustar_verba_lista --arquivo plano.json --dry-run
+Depois da revisão humana, repetir com --confirmar ASSINATURA no lugar de --dry-run.
+--forcar ignora somente a data. Plano com aplicar_em (AAAA-MM-DD), total_aprovado
+do lote e campanhas com plataforma, conta, id, nome exato, valor e
+valor_atual em reais. Meta exige conta act_ e Google usa dígitos.
 """
 from __future__ import annotations
 
@@ -51,6 +39,7 @@ def ler_plano(caminho: str | Path) -> dict:
             raise ValueError(f"{quem}: valor inválido")
         if quem in vistos:
             raise ValueError(f"{quem}: repetida")
+        c["id"] = str(c["id"])
         vistos.add(quem)
     return plano
 
@@ -66,52 +55,38 @@ def deve_aplicar(plano: dict, hoje: dt.date, forcar: bool = False) -> bool:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--arquivo", required=True)
-    ap.add_argument("--dry-run", action="store_true", help="só lê as verbas atuais e compara; não grava")
+    modo = ap.add_mutually_exclusive_group()
+    modo.add_argument("--agendado", action="store_true", help="exige confirmacao_previa no plano do dia")
+    modo.add_argument("--confirmar", help="assinatura da prévia aprovada")
+    modo.add_argument("--dry-run", action="store_true", help="só lê as verbas atuais e compara; não grava")
     ap.add_argument("--forcar", action="store_true", help="ignora a data do plano")
     args = ap.parse_args(argv)
 
     plano = ler_plano(args.arquivo)
     hoje = hoje_brasilia()
-    if not args.dry_run and not deve_aplicar(plano, hoje, args.forcar):
+    aceite = plano.pop("confirmacao_previa", None)
+    if args.agendado:
+        if args.forcar or not isinstance(aceite, str) or len(aceite) != 64:
+            print("Agendamento sem confirmacao_previa válida ou data forçada", file=sys.stderr)
+            return 1
+        args.confirmar = aceite
+    if args.confirmar is not None and not deve_aplicar(plano, hoje, args.forcar):
         print(f"Hoje é {hoje}; o plano é para {plano['aplicar_em']}. Nada a fazer (use --forcar para ignorar).")
-        return 0
+        return 1 if args.agendado else 0
 
     from scripts.ads.google import Google
     from scripts.ads.meta import Meta
 
-    meta, google = Meta(), Google()
-    falhas, linhas = [], []
-    for c in plano["campanhas"]:
-        quem = f"{c['plataforma']:6} {c['id']:>20}  {c['nome'][:75]}"
-        try:
-            if c["plataforma"] == "meta":
-                atual = int(meta.get(c["id"], fields="daily_budget")["daily_budget"]) / 100
-                if not args.dry_run:
-                    meta.definir_verba_diaria(c["id"], c["valor"])
-                    atual_depois = int(meta.get(c["id"], fields="daily_budget")["daily_budget"]) / 100
-            else:
-                conta = c["conta"]
-                def ler():
-                    r = google.buscar(conta, f"SELECT campaign_budget.amount_micros FROM campaign WHERE campaign.id = {c['id']}")
-                    return int(r[0]["campaignBudget"]["amountMicros"]) / 1e6
-                atual = ler()
-                if not args.dry_run:
-                    google.definir_verba_diaria(conta, c["id"], c["valor"])
-                    atual_depois = ler()
-            if args.dry_run:
-                linhas.append(f"[dry-run] {quem}  {atual:>9.2f} -> {c['valor']:>9.2f}")
-            elif abs(atual_depois - c["valor"]) > 0.02:
-                raise RuntimeError(f"lido R$ {atual_depois:.2f} ≠ pedido R$ {c['valor']:.2f}")
-            else:
-                linhas.append(f"[ok]      {quem}  {atual:>9.2f} -> {atual_depois:>9.2f}")
-        except Exception as e:  # noqa: BLE001 — qualquer erro vira falha do job
-            falhas.append(f"{quem}: {e}")
-            linhas.append(f"[ERRO]    {quem}: {e}")
-    print("\n".join(linhas))
-    total = sum(c["valor"] for c in plano["campanhas"])
-    print(f"\n{len(plano['campanhas'])} campanhas, total pedido R$ {total:,.2f}/dia; falhas: {len(falhas)}")
-    if falhas:
-        print("\nFALHARAM:\n" + "\n".join(falhas), file=sys.stderr)
+    from scripts.ads.verba import executar
+    try:
+        plataformas = {c["plataforma"] for c in plano["campanhas"]}
+        executar(plano, Meta() if "meta" in plataformas else None,
+                 Google() if "google" in plataformas else None, args.confirmar)
+    except (ValueError, RuntimeError) as e:
+        print(str(e) if type(e) in (ValueError, RuntimeError) else type(e).__name__, file=sys.stderr)
+        return 1
+    except Exception as e:
+        print("Prévia interrompida:", type(e).__name__, file=sys.stderr)
         return 1
     return 0
 

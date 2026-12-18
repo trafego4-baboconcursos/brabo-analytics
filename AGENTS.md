@@ -198,9 +198,11 @@ Known CSV naming:
 
 ## Performance Manager And Ad Creation
 
+Before changing ad budgets or publishing, read C:/dev/brabo-brain/metodologias/OPERACAO_ADS.md. Use scripts.ajustar_verba_lista for budget previews and scripts.ads.publicacao for supported Meta pilots. Require explicit approval. Do not bypass a failed check.
+
 Operational ad work lives mainly in:
 
-- `docs/performance/playbooks/PLAYBOOK_DUPLICAR_LANCAMENTO_META_ADS.md`
+- `docs/performance/playbooks/MANUAL_OPERACAO_ADS.md`
 - `docs/performance/playbooks/CASCATEAMENTO_PUBLICOS_META_ADS.md`
 - `docs/performance/lancamentos/[LAUNCH]/MUDANCAS_[LAUNCH].md`
 - launch-specific creative folders under `performance-manager/[LAUNCH-CODE]/` (media only — local, gitignored)

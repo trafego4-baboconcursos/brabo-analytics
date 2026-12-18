@@ -72,6 +72,7 @@ def test_aplica_plano_do_dia_e_registra_falha(tmp_path, monkeypatch):
     chamados = []
 
     def rodar(cmd, **kw):
+        assert "--agendado" in cmd
         chamados.append(cmd[-1])
         return SimpleNamespace(returncode=1 if cmd[-1].endswith("b.json") else 0, stdout="ok", stderr="boom")
 

@@ -455,16 +455,23 @@ def impacto(p, total):
 def ativar_lote(api, p, confirmar=None):
     ordem, pendentes, total = ler_lote(api, p)
     exigir(total == centavos(p["total_aprovado"]), "Total do lote divergente")
+    quantidade = 0
+    for c, lista in ordem:
+        print(c["id"], c["name"], "CBO" if int(c.get("daily_budget") or 0) else "ABO")
+        for g, anuncios in lista:
+            quantidade += len(anuncios)
+            print(g["id"], g["name"], "solicitar ACTIVE", len(anuncios))
+            for a in anuncios:
+                if a["id"] in pendentes:
+                    print("Entrega depende da Meta", a["id"], a["name"], a["effective_status"])
+    print("Solicitar ACTIVE para", quantidade, "anúncios. Em revisão ou processamento", len(pendentes))
+    exigir(not (pendentes and p.get("aguardar_todos") is True), "Revisão pendente. Plano exige aguardar todos")
     projecao, desvio = impacto(p, total)
     base = retrato(ordem)
     decisoes = {"autorizar_ativacao", "autorizacao", "revisao_humana", "rotulos_conferidos", "excedente_aprovado"}
     escopo = {k: v for k, v in p.items() if k not in decisoes}
-    chave = assinatura(["ativar-lote-v2", escopo, base, pendentes])
-    for c, lista in ordem:
-        print(c["id"], c["name"], "CBO" if int(c.get("daily_budget") or 0) else "ABO",
-              len(lista), "conjuntos", sum(len(a) for _, a in lista), "anúncios")
+    chave = assinatura(["ativar-lote-v4", escopo, base, total])
     print("Acréscimo", f"{total/100:.2f}", "Projeção", f"{projecao/100:.2f}", "Desvio", f"{desvio/100:+.2f}")
-    print("Anúncios em revisão", len(pendentes))
     if desvio > 0:
         print("Excedente exige aprovação específica da verba.")
     if confirmar is None:
@@ -476,13 +483,13 @@ def ativar_lote(api, p, confirmar=None):
     exigir(p.get("revisao_humana", "").strip() and p.get("rotulos_conferidos") is True,
            "Confira revisão humana, Página e rótulos antes de ativar")
     exigir(desvio <= 0 or p.get("excedente_aprovado", "").strip(), "Desvio positivo exige decisão sobre a verba")
-    exigir(not pendentes, "Revisão pendente. Aguarde a Meta")
     ativos = []
 
     def conferir():
         atual, revisao, soma = ler_lote(api, p, ativos)
-        exigir(not revisao, "Revisão pendente durante a ativação")
+        exigir(not (revisao and p.get("aguardar_todos") is True), "Revisão pendente durante a ativação")
         exigir(retrato(atual) == base and soma == total, "Base alterada durante a ativação")
+        return revisao
 
     def ligar(obj):
         api._enviar(obj["id"], status="ACTIVE")
@@ -498,8 +505,8 @@ def ativar_lote(api, p, confirmar=None):
     for c, _ in ordem:
         conferir()
         ligar(c)
-    conferir()
-    print("Status configurado nos três níveis. Confira entrega na plataforma.")
+    restantes = conferir()
+    print("ACTIVE conferido em", quantidade, "anúncios. Entrega depende da Meta. Em revisão ou processamento", restantes)
 
 
 def main():

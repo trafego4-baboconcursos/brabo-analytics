@@ -768,10 +768,9 @@ def test_ativar_lote_bloqueia(capsys, erro):
     api, docs, p = _lote()
     if erro == "revisao":
         docs["34"]["effective_status"] = "PENDING_REVIEW"
-        pub.ativar_lote(api, p)
-        chave = capsys.readouterr().out.split()[-1]
+        p["aguardar_todos"] = True
         with pytest.raises(ValueError, match="Revisão pendente"):
-            pub.ativar_lote(api, p, chave)
+            pub.ativar_lote(api, p)
         api._enviar.assert_not_called()
         return
     if erro == "reprovado":
@@ -859,6 +858,10 @@ def test_monitor_e_vinculo_com_previa(capsys, mudanca):
         a["creative"]["url_tags"] = ""
     else:
         p["autorizar_ativacao"] = False
+    if mudanca == "revisao":
+        pub.ativar_lote(api, p, chave)
+        assert d["34"]["status"] == "ACTIVE"
+        return
     if mudanca not in ("peca", "sem_aceite"):
         assert pub.monitorar(api, dict(p, autorizacao="")) == ["34"]
     with pytest.raises(ValueError):
@@ -866,8 +869,9 @@ def test_monitor_e_vinculo_com_previa(capsys, mudanca):
     api._enviar.assert_not_called()
 
 
-def test_revisao_reaberta_bloqueia_campanha(capsys):
+def test_revisao_reaberta_bloqueia_se_exigido(capsys):
     api, d, p = _lote()
+    p["aguardar_todos"] = True
     pub.ativar_lote(api, p)
     chave = capsys.readouterr().out.split()[-1]
     enviar = api._enviar.side_effect
@@ -943,3 +947,45 @@ def test_previa_antes_do_aceite(capsys):
     api._enviar.assert_not_called()
     pub.ativar_lote(api, p, chave)
     assert d["11"]["status"] == "ACTIVE"
+
+
+@pytest.mark.parametrize("status", ["PENDING_REVIEW", "IN_PROCESS"])
+def test_ativar_tambem_pendentes(capsys, status):
+    api, docs, p = _lote()
+    docs["34"]["effective_status"] = status
+    pub.ativar_lote(api, p)
+    texto = capsys.readouterr().out
+    assert "Entrega depende da Meta 34" in texto and "Acréscimo 100.00" in texto
+    chave = texto.split()[-1]
+    api._enviar.assert_not_called()
+    pub.ativar_lote(api, p, chave)
+    assert [call.args[0] for call in api._enviar.call_args_list] == ["33", "34", "22", "11"]
+    assert docs["34"]["status"] == "ACTIVE" and docs["34"]["effective_status"] == status
+    assert pub.monitorar(api, p) == ["34"]
+
+
+def test_revisao_concluida_entre_previa_e_envio(capsys):
+    api, d, p = _lote()
+    d["34"]["effective_status"] = "PENDING_REVIEW"
+    pub.ativar_lote(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    d["34"]["effective_status"] = "PAUSED"
+    pub.ativar_lote(api, p, chave)
+    assert d["11"]["status"] == "ACTIVE"
+
+
+def test_reprovacao_durante_envio_bloqueia_campanha(capsys):
+    api, d, p = _lote()
+    d["34"]["effective_status"] = "PENDING_REVIEW"
+    pub.ativar_lote(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    enviar = api._enviar.side_effect
+
+    def reprovar(chave, **dados):
+        d["34"]["effective_status"] = "DISAPPROVED"
+        return enviar(chave, **dados)
+
+    api._enviar.side_effect = reprovar
+    with pytest.raises(ValueError, match="AD34.*revisão Meta"):
+        pub.ativar_lote(api, p, chave)
+    assert d["11"]["status"] == "PAUSED"

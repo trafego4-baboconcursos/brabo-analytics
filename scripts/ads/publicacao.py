@@ -79,6 +79,15 @@ def montar(p):
     conjunto = dict(name=p["conjunto"], status="PAUSED", billing_event="IMPRESSIONS", **meta_conjunto,
                     targeting=alvo, start_time=inicio.isoformat(), end_time=fim.isoformat(),
                     daily_budget=str(verba), bid_strategy="LOWEST_COST_WITHOUT_CAP", **P.REGULACAO_BR)
+    modo = p.get("modo", "CBO")
+    exigir(modo in ("CBO", "ABO"), "Modo de verba inválido")
+    if modo == "CBO":
+        exigir("[cbo]" not in nome.casefold(), "Retire a tag [CBO] do nome")
+        exigir(verba >= centavos(P.META_CBO_MINIMO), "CBO abaixo do mínimo")
+        campanha.pop("is_adset_budget_sharing_enabled")
+        campanha.update(daily_budget=conjunto.pop("daily_budget"), bid_strategy=conjunto.pop("bid_strategy"))
+    else:
+        exigir(p.get("autorizacao_abo", "").strip(), "ABO exige referência do pedido explícito")
     return expert, campanha, conjunto
 
 
@@ -112,8 +121,14 @@ def validar_criativo(p, cr, expert, *, existente=False):
         exigir(not cr.get("asset_feed_spec"), "Este piloto requer um único vídeo")
         exigir(oss.get("page_id") == P.META_EXPERTS[expert]["page_id"] and (oss.get("video_data") or {}).get("video_id"),
                "Página ou vídeo divergente")
-    exigir(p["revisao_criativo"].strip() and p["reprovacao_resolvida"] is True,
-           "Revisar copy, histórico de reprovação e autorização da Página")
+    exigir(p.get("cta_validado") is not False or (p.get("formato") == "imagem_trafego" and not existente), "CTA não conferido")
+    exigir(p.get("revisao_criativo", "").strip(), "Falta referência da revisão humana da peça e Página")
+    historico = p.get("historico_revisao")
+    exigir(historico in ("sem_reprovacao", "corrigida") and p.get("fonte_revisao", "").strip(),
+           "Informe histórico e fonte. Um booleano não comprova a revisão")
+    exigir(p.get("reprovacao_resolvida") is not False and
+           (historico != "corrigida" or p.get("evidencia_correcao", "").strip()),
+           "Reprovação sem evidência de correção")
     links = links_do_criativo(cr)
     if p.get("url"):
         url = urlsplit(p["url"])
@@ -126,7 +141,11 @@ def validar_criativo(p, cr, expert, *, existente=False):
                "Sem LP, valide a entrega da automação no mesmo post")
     exigir(isinstance(p.get("usa_comentarios"), bool) and (p.get("url") or p["usa_comentarios"]),
            "Confirme o fluxo de comentários")
-    exigir(p["cta_validado"] is True, "CTA não validado")
+    if p.get("formato") == "imagem_trafego" and not existente:
+        cta = (oss.get("link_data") or {}).get("call_to_action") or {}
+        exigir(cta.get("type") and (cta.get("value") or {}).get("link") == p["url"], "CTA divergente")
+    else:
+        exigir(p.get("cta_validado") is True, "CTA não validado")
 
 
 def conferir_alvo(real, esperado):
@@ -155,13 +174,14 @@ def conferir_piloto(api, p, cid, sid, ativos=()):
         exigir(obj["id"] == chave and "act_"+obj["account_id"] == p["conta"] and obj["name"] == nome,
                "ID, conta ou nome divergente")
         exigir(obj["status"] == ("ACTIVE" if chave in ativos else "PAUSED"), "Status inesperado")
-    exigir(c["objective"] == camp["objective"] and not int(c.get("daily_budget") or 0), "Objetivo ou CBO divergente")
+    exigir(c["objective"] == camp["objective"] and int(c.get("daily_budget") or 0) == int(camp.get("daily_budget", 0)), "Objetivo ou CBO divergente")
     exigir(s["campaign_id"] == cid, "Vínculo incorreto")
     exigir([x["id"] for x in api.adsets(cid, campos="id")] == [sid], "Piloto contém outros objetos")
     conferir_alvo(s["targeting"], grupo["targeting"])
     for campo in ("start_time", "end_time"):
         exigir(horario(s[campo]) == horario(grupo[campo]), "Horário divergente")
-    for campo in ("daily_budget", "optimization_goal", "billing_event", "destination_type", "promoted_object"):
+    exigir(int(s.get("daily_budget") or 0) == int(grupo.get("daily_budget", 0)), "Conjunto divergente em daily_budget")
+    for campo in ("optimization_goal", "billing_event", "destination_type", "promoted_object"):
         exigir(s.get(campo) == grupo.get(campo), f"Conjunto divergente em {campo}")
     return c, s
 
@@ -174,7 +194,8 @@ def validar_objetos(api, p, ids, ativos=()):
 
 
 def conferir_anuncio(api, p, sid, aid, expert, ativos=()):
-    a = api.get(identificador(aid), fields=ANUNCIO)
+    a = api.get(identificador(aid), fields=ANUNCIO + ",ad_review_feedback")
+    exigir(not a.get("ad_review_feedback"), "Há retorno de revisão da Meta. Confira antes de prosseguir")
     exigir(a["id"] == aid and a["adset_id"] == sid and "act_"+a["account_id"] == p["conta"]
            and a["name"] == p["anuncio"], "Vínculo incorreto")
     exigir(a["status"] == ("ACTIVE" if aid in ativos else "PAUSED"), "Status inesperado")
@@ -219,6 +240,7 @@ def executar(api, p, ids=None, confirmar=None, retomar=None):
         exigir(not any(x["name"] == camp["name"] for x in api.campanhas(p["conta"], p["lancamento"])),
                "Nome já existente. Reconcilie os IDs antes de criar")
     chave = assinatura([p, ids, camp, grupo, cr, retomar, base if retomar else None])
+    print("Orçamento", p.get("modo", "CBO"))
     print("Ativar" if ids else "Retomar pausado" if retomar else "Criar piloto pausado", p["conta"], camp["name"], grupo["name"],
           p["anuncio"], p["diaria"], p["inicio"], p["fim"], p.get("url") or p["post_testado"])
     print("Públicos", p["incluir"], "Exclusões", p["excluir"], "Criativo", p["creative_id"],
@@ -250,12 +272,13 @@ def executar(api, p, ids=None, confirmar=None, retomar=None):
         print("Campanha", cid)
         criada = api.get(cid, fields=CAMPOS)
         exigir(criada["status"] == "PAUSED" and criada["name"] == camp["name"]
+               and int(criada.get("daily_budget") or 0) == int(camp.get("daily_budget", 0))
                and "act_"+criada["account_id"] == conta, "Campanha piloto divergente")
         sid = identificador(api._enviar(conta+"/adsets", campaign_id=cid, **grupo)["id"])
         print("Conjunto", sid)
         criado = api.get(sid, fields=CONJUNTO)
         exigir(criado["campaign_id"] == cid and criado["status"] == "PAUSED"
-               and criado["daily_budget"] == grupo["daily_budget"]
+               and int(criado.get("daily_budget") or 0) == int(grupo.get("daily_budget", 0))
                and horario(criado["start_time"]) == horario(p["inicio"]), "Conjunto piloto divergente")
         conferir_alvo(criado["targeting"], grupo["targeting"])
         exigir(criativo() == cr, "Criativo mudou")
@@ -265,16 +288,242 @@ def executar(api, p, ids=None, confirmar=None, retomar=None):
         print("Piloto conferido. Aguarde revisão humana antes de replicar ou ativar.")
 
 
+def novo_conjunto(api, p, cid, confirmar=None):
+    """Acrescenta um conjunto pausado a uma campanha de imagem em tráfego ainda pausada. Prévia por padrão."""
+    expert, camp, grupo = montar(p)
+    exigir(p.get("formato") == "imagem_trafego", "Conjunto extra só no formato imagem_trafego")
+    cid = identificador(cid)
+    c = api.get(cid, fields=CAMPOS)
+    exigir(c["id"] == cid and "act_"+c["account_id"] == p["conta"] and c["name"] == camp["name"]
+           and c["status"] == "PAUSED" and c["objective"] == camp["objective"] and int(c.get("daily_budget") or 0) == int(camp.get("daily_budget", 0)),
+           "Campanha, status ou modo de verba divergente")
+    atuais = api.adsets(cid, campos="id,name,status")
+    exigir(atuais and all(x["status"] == "PAUSED" for x in atuais), "A campanha precisa ter só conjuntos pausados")
+    exigir(all(x["name"].strip().casefold() != grupo["name"].strip().casefold() for x in atuais), "Conjunto já existe")
+    exigir(horario(p["inicio"]) > datetime.now(BR) and horario(p["fim"]) > datetime.now(BR), "Agende o conjunto antes do início")
+    chave = assinatura(["conjunto", p, camp, grupo, sorted(x["id"] for x in atuais)])
+    print("Modo", p.get("modo", "CBO"), "acréscimo diário", 0 if "daily_budget" in camp else p["diaria"])
+    print("Acrescentar conjunto pausado", p["conta"], camp["name"], cid, grupo["name"], p["diaria"], p["inicio"], p["fim"])
+    print("Públicos", p["incluir"], "Exclusões", p["excluir"], "Orçamento", p["orcamento_ref"], "Conjuntos atuais", [x["id"] for x in atuais])
+    if confirmar is None:
+        print("Prévia sem escrita. Após aprovação explícita use --confirmar", chave)
+        return
+    exigir(confirmar == chave, "Prévia alterada")
+    sid = identificador(api._enviar(p["conta"]+"/adsets", campaign_id=cid, **grupo)["id"])
+    print("Conjunto", sid)
+    criado = api.get(sid, fields=CONJUNTO)
+    exigir(criado["campaign_id"] == cid and criado["status"] == "PAUSED" and criado["name"] == grupo["name"]
+           and "act_"+criado["account_id"] == p["conta"] and int(criado.get("daily_budget") or 0) == int(grupo.get("daily_budget", 0))
+           and horario(criado["start_time"]) == horario(p["inicio"]) and horario(criado["end_time"]) == horario(p["fim"]),
+           "Conjunto criado divergente")
+    for campo in ("optimization_goal", "billing_event", "destination_type", "promoted_object"):
+        exigir(criado.get(campo) == grupo.get(campo), f"Conjunto divergente em {campo}")
+    conferir_alvo(criado["targeting"], grupo["targeting"])
+    print("Conjunto conferido. Nenhuma ativação.")
+    return sid
+
+
+LIVRE = {"PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "PREAPPROVED"}
+EM_REVISAO = {"PENDING_REVIEW", "IN_PROCESS"}
+CAMPOS_REVISAO = ANUNCIO.replace("creative{id}", "creative{id,object_story_spec,url_tags,asset_feed_spec}") + ",ad_review_feedback"
+
+
+def evidencia(a, expert):
+    """Estado informado pela Meta e verificações técnicas, sem inferir aceite humano."""
+    cr = a.get("creative") or {}
+    spec = cr.get("object_story_spec") or {}
+    link = spec.get("link_data") or {}
+    cta = link.get("call_to_action") or {}
+    url = link.get("link", "")
+    destino = urlsplit(url)
+    erros = []
+    if spec.get("page_id") != P.META_EXPERTS[expert]["page_id"]:
+        erros.append("página")
+    if cr.get("asset_feed_spec") or not link.get("image_hash") or link.get("child_attachments"):
+        erros.append("formato")
+    if not cta.get("type") or (cta.get("value") or {}).get("link") != url:
+        erros.append("CTA")
+    if destino.scheme != "https" or not destino.hostname or destino.username or destino.password or "utm_" in destino.query.lower():
+        erros.append("LP")
+    if cr.get("url_tags") != P.UTM_META:
+        erros.append("UTM")
+    if not any(P.META_EXPERTS[expert]["pixel_id"] in sp.get("fb_pixel", [])
+               and "offsite_conversion" in sp.get("action.type", []) for sp in a.get("tracking_specs", [])):
+        erros.append("pixel")
+    status = a["effective_status"]
+    if a.get("ad_review_feedback") or status not in LIVRE | EM_REVISAO | {"ACTIVE"}:
+        erros.append("revisão Meta")
+    return erros, status in EM_REVISAO
+
+
+def ler_lote(api, p, ativos=(), *, monitor=False):
+    codigo = p["lancamento"]
+    expert = EXPERTS[codigo.split("-")[0]]
+    exigir(p["conta"] == P.META_EXPERTS[expert]["conta"], "Conta fora do padrão deste lote")
+    exigir(isinstance(p["campanhas"], list) and p["campanhas"], "Lista de campanhas vazia")
+    ordem, pendentes, total = [], [], 0
+    vistos = set()
+    for item in p["campanhas"]:
+        cid = identificador(item["campanha_id"])
+        exigir(cid not in vistos, "Campanha repetida")
+        vistos.add(cid)
+        c = api.get(cid, fields=CAMPOS + ",lifetime_budget")
+        exigir(c["id"] == cid and "act_"+c["account_id"] == p["conta"] and c["name"] == item["campanha"]
+               and f"[{codigo}]" in c["name"] and "[tráfego]" in c["name"].lower() and c["objective"] == "OUTCOME_TRAFFIC"
+               and not int(c.get("lifetime_budget") or 0), "Campanha divergente ou fora do tráfego de imagem")
+        modo = item.get("modo", "CBO")
+        exigir(modo in ("CBO", "ABO"), "Modo inválido")
+        cbo = modo == "CBO"
+        verba = int(c.get("daily_budget") or 0)
+        if cbo:
+            exigir(verba == centavos(item["diaria"]), "Verba CBO diverge do plano")
+            total += verba
+        else:
+            exigir(not verba and "diaria" not in item, "ABO com verba na campanha")
+        if not monitor:
+            exigir(c["status"] == ("ACTIVE" if cid in ativos else "PAUSED"), "Status inesperado da campanha")
+        grupos = api.adsets(cid, campos=CONJUNTO + ",lifetime_budget")
+        exigir(grupos and sorted(g["id"] for g in grupos) == sorted(identificador(x["conjunto_id"]) for x in item["conjuntos"]),
+               "Conjuntos da campanha divergem do plano")
+        lista = []
+        for esperado in item["conjuntos"]:
+            g = next(x for x in grupos if x["id"] == esperado["conjunto_id"])
+            exigir(g["id"] not in vistos, "Conjunto repetido")
+            vistos.add(g["id"])
+            exigir(g["name"] == esperado["conjunto"] and "act_"+g["account_id"] == p["conta"]
+                   and g["campaign_id"] == cid and g["optimization_goal"] == "LANDING_PAGE_VIEWS"
+                   and g["destination_type"] == "WEBSITE" and not int(g.get("lifetime_budget") or 0), "Conjunto divergente")
+            if not monitor:
+                exigir(g["status"] == ("ACTIVE" if g["id"] in ativos else "PAUSED"), "Status inesperado do conjunto")
+                exigir(horario(g["end_time"]) > datetime.now(BR), "Conjunto encerrado")
+            diaria = int(g.get("daily_budget") or 0)
+            if cbo:
+                exigir(not diaria and "diaria" not in esperado, "CBO com verba duplicada no conjunto")
+            else:
+                exigir(diaria == centavos(esperado["diaria"]), "Verba do conjunto diverge do plano")
+                total += diaria
+            anuncios = sorted(api.anuncios(g["id"], campos=CAMPOS_REVISAO), key=lambda x: x["id"])
+            exigir(anuncios and len(anuncios) == esperado["anuncios"], "Quantidade de anúncios diverge do plano")
+            exigir(len({a["name"] for a in anuncios}) == len(anuncios), "Nome de anúncio repetido")
+            for a in anuncios:
+                exigir(identificador(a["id"]) not in vistos, "Anúncio repetido")
+                vistos.add(a["id"])
+                exigir(a["adset_id"] == g["id"] and "act_"+a["account_id"] == p["conta"], "Anúncio fora do conjunto")
+                erros, aguarda = evidencia(a, expert)
+                if not monitor:
+                    exigir(a["status"] == ("ACTIVE" if a["id"] in ativos else "PAUSED"), "Status inesperado do anúncio")
+                    exigir(not erros, f'{a["name"]} ({a["id"]}): ' + ", ".join(erros))
+                if aguarda or erros:
+                    pendentes.append(a["id"])
+            lista.append((g, anuncios))
+        ordem.append((c, lista))
+    return ordem, pendentes, total
+
+
+def monitorar(api, p, *, apenas_pendencias=False):
+    ordem, pendentes, total = ler_lote(api, p, monitor=True)
+    expert = EXPERTS[p["lancamento"].split("-")[0]]
+    for c, lista in ordem:
+        if apenas_pendencias and not any(a["id"] in pendentes for _, ads in lista for a in ads):
+            continue
+        print(c["id"], c["name"], c["status"], "CBO" if int(c.get("daily_budget") or 0) else "ABO")
+        for g, anuncios in lista:
+            if apenas_pendencias and not any(a["id"] in pendentes for a in anuncios):
+                continue
+            print(g["id"], g["name"], g["status"], len(anuncios), "anúncios")
+            for a in anuncios:
+                erros, aguarda = evidencia(a, expert)
+                if erros or aguarda:
+                    print(a["id"], a["name"], a["effective_status"], ", ".join(erros))
+    print("Pendências", len(pendentes), "Diária configurada", f"{total/100:.2f}", "Sem autorização de ativação")
+    return pendentes
+
+
+def retrato(ordem):
+    # O status configurado é conferido separadamente em cada estágio.
+    def fixo(obj):
+        return {k: v for k, v in obj.items() if k not in ("status", "effective_status")}
+    return [(fixo(c), [(fixo(g), [fixo(a) for a in ads]) for g, ads in lista]) for c, lista in ordem]
+
+
+def impacto(p, total):
+    base = 0 if p["ativo_atual"] == 0 else centavos(p["ativo_atual"])
+    previsto = centavos(p["plano_diario"])
+    return base + total, base + total - previsto
+
+
+def ativar_lote(api, p, confirmar=None):
+    ordem, pendentes, total = ler_lote(api, p)
+    exigir(total == centavos(p["total_aprovado"]), "Total do lote divergente")
+    projecao, desvio = impacto(p, total)
+    base = retrato(ordem)
+    decisoes = {"autorizar_ativacao", "autorizacao", "revisao_humana", "rotulos_conferidos", "excedente_aprovado"}
+    escopo = {k: v for k, v in p.items() if k not in decisoes}
+    chave = assinatura(["ativar-lote-v2", escopo, base, pendentes])
+    for c, lista in ordem:
+        print(c["id"], c["name"], "CBO" if int(c.get("daily_budget") or 0) else "ABO",
+              len(lista), "conjuntos", sum(len(a) for _, a in lista), "anúncios")
+    print("Acréscimo", f"{total/100:.2f}", "Projeção", f"{projecao/100:.2f}", "Desvio", f"{desvio/100:+.2f}")
+    print("Anúncios em revisão", len(pendentes))
+    if desvio > 0:
+        print("Excedente exige aprovação específica da verba.")
+    if confirmar is None:
+        print("Prévia sem escrita. Após autorização específica use --confirmar", chave)
+        return
+    exigir(confirmar == chave, "Prévia alterada")
+    exigir(p.get("autorizar_ativacao") is True and p.get("autorizacao", "").strip(),
+           "Informe o aceite específico da ativação. Para leitura use --monitorar")
+    exigir(p.get("revisao_humana", "").strip() and p.get("rotulos_conferidos") is True,
+           "Confira revisão humana, Página e rótulos antes de ativar")
+    exigir(desvio <= 0 or p.get("excedente_aprovado", "").strip(), "Desvio positivo exige decisão sobre a verba")
+    exigir(not pendentes, "Revisão pendente. Aguarde a Meta")
+    ativos = []
+
+    def conferir():
+        atual, revisao, soma = ler_lote(api, p, ativos)
+        exigir(not revisao, "Revisão pendente durante a ativação")
+        exigir(retrato(atual) == base and soma == total, "Base alterada durante a ativação")
+
+    def ligar(obj):
+        api._enviar(obj["id"], status="ACTIVE")
+        ativos.append(obj["id"])
+        print("Ativação solicitada", obj["id"], flush=True)
+
+    conferir()
+    for c, lista in ordem:
+        for g, anuncios in lista:
+            for a in anuncios:
+                ligar(a)
+            ligar(g)
+    for c, _ in ordem:
+        conferir()
+        ligar(c)
+    conferir()
+    print("Status configurado nos três níveis. Confira entrega na plataforma.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plano", type=Path)
     modo = parser.add_mutually_exclusive_group()
     modo.add_argument("--retomar", nargs=2, metavar=("CAMPANHA", "CONJUNTO"))
     modo.add_argument("--ativar", nargs=3, metavar=("CAMPANHA","CONJUNTO","ANUNCIO"))
+    modo.add_argument("--conjunto", metavar="CAMPANHA")
+    modo.add_argument("--monitorar", action="store_true")
+    modo.add_argument("--ativar-lote", action="store_true")
     parser.add_argument("--confirmar")
     args = parser.parse_args()
     try:
-        executar(Meta(), json.loads(args.plano.read_text(encoding="utf-8-sig")), args.ativar, args.confirmar, args.retomar)
+        plano = json.loads(args.plano.read_text(encoding="utf-8-sig"))
+        if args.monitorar:
+            exigir(args.confirmar is None, "Monitoramento não aceita escrita")
+            return 2 if monitorar(Meta(), plano, apenas_pendencias=True) else 0
+        elif args.ativar_lote:
+            ativar_lote(Meta(), plano, args.confirmar)
+        elif args.conjunto:
+            novo_conjunto(Meta(), plano, args.conjunto, args.confirmar)
+        else:
+            executar(Meta(), plano, args.ativar, args.confirmar, args.retomar)
     except Exception as e:
         print("Interrompido. Confira os IDs antes de retomar.", str(e) if type(e) is ValueError else type(e).__name__)
         return 1

@@ -111,6 +111,8 @@ class Meta:
         return out
 
     def post(self, caminho: str, **dados) -> dict:
+        if dados.get("status") in ("DELETED", "ARCHIVED") or ("name" in dados and caminho.strip("/").isdigit()):
+            raise ValueError("Use scripts.ads.manutencao")
         if ({"daily_budget", "lifetime_budget"} & dados.keys() or dados.get("status") == "ACTIVE"
                 or caminho.rstrip("/").split("/")[-1] in {"ads", "campaigns", "adsets", "copies"}):
             raise ValueError("Use scripts.ads.publicacao ou scripts.ajustar_verba_lista")

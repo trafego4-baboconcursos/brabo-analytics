@@ -21,12 +21,12 @@ def offline(monkeypatch):
 
 def plano():
     dt = datetime.now(pub.BR) + timedelta(days=2)
-    return dict(conta=pub.P.META_EXPERTS["mateus"]["conta"], lancamento="PI-JAN-27",
+    return dict(modo="ABO", autorizacao_abo="pedido de teste", conta=pub.P.META_EXPERTS["mateus"]["conta"], lancamento="PI-JAN-27",
                 campanha=f"[MA][pré-qualificação][frio][reels][ebook][PI-JAN-27][{dt:%d.%m.%y}]",
                 anuncio="AD348 - teste", conjunto="00 - teste", incluir=["1"], excluir=["2"],
                 inicio=dt.isoformat(), fim=(dt+timedelta(days=3)).isoformat(), posicionamento="reels",
                 categoria_especial="nenhuma", usa_comentarios=False, diaria=100, diaria_plano=100, orcamento_ref="plano v1", publico_ref="regra 1",
-                revisao_criativo="histórico conferido", reprovacao_resolvida=True, creative_id="88",
+                historico_revisao="sem_reprovacao", fonte_revisao="teste", revisao_criativo="histórico conferido", reprovacao_resolvida=True, creative_id="88",
                 url="https://example.org/ebook", cta_validado=True)
 
 
@@ -516,7 +516,7 @@ def estrutura_fake(modo="ABO"):
     api, docs = cliente(p, imagem=True)
     docs["89"] = dict(deepcopy(docs["88"]), id="89")
     docs["89"]["object_story_spec"]["link_data"]["image_hash"] = "outra"
-    campos = "anuncio creative_id url usa_comentarios revisao_criativo reprovacao_resolvida cta_validado"
+    campos = "anuncio creative_id url usa_comentarios historico_revisao fonte_revisao revisao_criativo reprovacao_resolvida cta_validado"
     a = {k: p.pop(k) for k in campos.split()}
     for k in "conjunto incluir excluir publico_ref diaria diaria_plano".split():
         p.pop(k)
@@ -662,3 +662,284 @@ def test_estrutura_verba_mudou_entre_conjuntos(capsys):
     with pytest.raises(ValueError, match="verba"):
         e.executar(api, p, confirmar=chave)
     assert len(api.adsets(api.campanhas()[0]["id"])) == 1
+
+
+def _api_conjunto(p):
+    api = Meta("offline")
+    conta = p["conta"][4:]
+    docs = {"11": dict(id="11", account_id=conta, name=p["campanha"], status="PAUSED", objective="OUTCOME_TRAFFIC")}
+    api.get = lambda id, **kw: deepcopy(docs[id])
+    api.adsets = lambda *a, **kw: [{"id": "22", "name": "00 - outro", "status": "PAUSED"}]
+
+    def enviar(path, **dados):
+        docs["44"] = dict(id="44", account_id=conta, effective_status="PAUSED", **deepcopy(dados))
+        return {"id": "44"}
+
+    api._enviar = Mock(side_effect=enviar)
+    return api, docs
+
+
+def test_novo_conjunto_pausado_em_campanha_de_trafego(capsys):
+    p = plano_imagem()
+    p["conjunto"] = "01 - Envolvimento 180D"
+    api, docs = _api_conjunto(p)
+    pub.novo_conjunto(api, p, "11")
+    api._enviar.assert_not_called()
+    chave = capsys.readouterr().out.split()[-1]
+    with pytest.raises(ValueError, match="alterada"):
+        pub.novo_conjunto(api, p, "11", "errada")
+    assert pub.novo_conjunto(api, p, "11", chave) == "44"
+    assert docs["44"]["status"] == "PAUSED" and docs["44"]["campaign_id"] == "11"
+    assert docs["44"]["optimization_goal"] == "LANDING_PAGE_VIEWS" and "promoted_object" not in docs["44"]
+
+
+@pytest.mark.parametrize("erro", ["campanha_ativa", "nome_repetido", "cbo", "video", "conjunto_ativo", "nome_campanha"])
+def test_novo_conjunto_bloqueia(erro):
+    p = plano_imagem()
+    p["conjunto"] = "01 - Envolvimento 180D"
+    api, docs = _api_conjunto(p)
+    if erro == "campanha_ativa":
+        docs["11"]["status"] = "ACTIVE"
+    elif erro == "nome_repetido":
+        p["conjunto"] = "00 - outro"
+    elif erro == "cbo":
+        docs["11"]["daily_budget"] = "5000"
+    elif erro == "video":
+        p["formato"] = "video"
+        p["posicionamento"] = "reels"
+        p["campanha"] = p["campanha"].replace("[tráfego]", "[reels]")
+    elif erro == "conjunto_ativo":
+        api.adsets = lambda *a, **kw: [{"id": "22", "name": "00 - outro", "status": "ACTIVE"}]
+    else:
+        docs["11"]["name"] = "outra campanha"
+    with pytest.raises(ValueError):
+        pub.novo_conjunto(api, p, "11")
+    api._enviar.assert_not_called()
+
+
+def _lote():
+    from scripts.ads import padroes as PP
+    conta = PP.META_EXPERTS["mateus"]["conta"]
+    pixel = PP.META_EXPERTS["mateus"]["pixel_id"]
+    fim = (datetime.now(pub.BR) + timedelta(days=20)).isoformat()
+    docs = {"11": dict(id="11", account_id=conta[4:], name="[MA][pré-qualificação][frio][tráfego][imagem][PI-JAN-27][18.12.26]",
+                       status="PAUSED", objective="OUTCOME_TRAFFIC"),
+            "22": dict(id="22", account_id=conta[4:], campaign_id="11", name="00 - teste", status="PAUSED",
+                       optimization_goal="LANDING_PAGE_VIEWS", destination_type="WEBSITE", daily_budget="10000", end_time=fim)}
+    for i in ("33", "34"):
+        docs[i] = dict(id=i, account_id=conta[4:], adset_id="22", name=f"AD{i} - teste", status="PAUSED", effective_status="PAUSED",
+                       tracking_specs=[{"action.type": ["offsite_conversion"], "fb_pixel": [pixel]}], creative={"id": "9", "url_tags": pub.P.UTM_META, "object_story_spec": {
+                           "page_id": PP.META_EXPERTS["mateus"]["page_id"],
+                           "link_data": {"image_hash":"h", "link":"https://example.org/",
+                               "call_to_action":{"type":"LEARN_MORE","value":{"link":"https://example.org/"}}}}})
+    plano_l = dict(conta=conta, lancamento="PI-JAN-27", autorizacao="Michel autorizou a ativação em 18/12/26",
+                   autorizar_ativacao=True, revisao_humana="teste", rotulos_conferidos=True,
+                   ativo_atual=0, plano_diario=100, total_aprovado=100,
+                   campanhas=[dict(modo="ABO", campanha_id="11", campanha=docs["11"]["name"],
+                                   conjuntos=[dict(conjunto_id="22", conjunto="00 - teste", diaria=100, anuncios=2)])])
+    api = Meta("offline")
+    api.get = lambda id, **kw: deepcopy(docs[id])
+    api.adsets = lambda cid, **kw: [deepcopy(docs["22"])]
+    api.anuncios = lambda sid, **kw: [deepcopy(docs["33"]), deepcopy(docs["34"])]
+
+    def enviar(path, **dados):
+        docs[path].update(dados)
+        return {"success": True}
+
+    api._enviar = Mock(side_effect=enviar)
+    return api, docs, plano_l
+
+
+def test_ativar_lote_previa_e_ordem(capsys):
+    api, docs, p = _lote()
+    pub.ativar_lote(api, p)
+    api._enviar.assert_not_called()
+    chave = capsys.readouterr().out.split()[-1]
+    with pytest.raises(ValueError, match="alterada"):
+        pub.ativar_lote(api, p, "errada")
+    pub.ativar_lote(api, p, chave)
+    ordem = [call.args[0] for call in api._enviar.call_args_list]
+    assert ordem == ["33", "34", "22", "11"]
+    assert all(docs[i]["status"] == "ACTIVE" for i in ("11", "22", "33", "34"))
+
+
+@pytest.mark.parametrize("erro", ["revisao", "reprovado", "verba", "qtd", "pixel", "sem_autorizacao", "campanha_ativa", "nome"])
+def test_ativar_lote_bloqueia(capsys, erro):
+    api, docs, p = _lote()
+    if erro == "revisao":
+        docs["34"]["effective_status"] = "PENDING_REVIEW"
+        pub.ativar_lote(api, p)
+        chave = capsys.readouterr().out.split()[-1]
+        with pytest.raises(ValueError, match="Revisão pendente"):
+            pub.ativar_lote(api, p, chave)
+        api._enviar.assert_not_called()
+        return
+    if erro == "reprovado":
+        docs["34"]["ad_review_feedback"] = {"global": {"x": "y"}}
+    elif erro == "verba":
+        p["campanhas"][0]["conjuntos"][0]["diaria"] = 90
+    elif erro == "qtd":
+        p["campanhas"][0]["conjuntos"][0]["anuncios"] = 3
+    elif erro == "pixel":
+        docs["33"]["tracking_specs"] = []
+    elif erro == "sem_autorizacao":
+        p["autorizacao"] = ""
+        pub.ativar_lote(api, p)
+        chave = capsys.readouterr().out.split()[-1]
+        with pytest.raises(ValueError, match="aceite"):
+            pub.ativar_lote(api, p, chave)
+        api._enviar.assert_not_called()
+        return
+    elif erro == "campanha_ativa":
+        docs["11"]["status"] = "ACTIVE"
+    else:
+        docs["11"]["name"] = "outra"
+    with pytest.raises(ValueError):
+        pub.ativar_lote(api, p)
+    api._enviar.assert_not_called()
+
+
+def test_padrao_cbo_sem_tag_e_excecao_abo(capsys):
+    p = plano_imagem()
+    p.pop("modo")
+    p.pop("autorizacao_abo")
+    api, docs = cliente(p, imagem=True)
+    pub.executar(api, p)
+    pub.executar(api, p, confirmar=capsys.readouterr().out.split()[-1])
+    assert docs["11"]["daily_budget"] == "10000" and "daily_budget" not in docs["22"]
+    with pytest.raises(ValueError, match="tag"):
+        pub.montar(dict(p, campanha=p["campanha"].replace("[ebook]", "[CBO]")))
+    with pytest.raises(ValueError, match="ABO"):
+        pub.montar(dict(p, modo="ABO"))
+
+
+def test_ativacao_mista_e_impacto(capsys):
+    api, d, p = _lote()
+    p.update(ativo_atual="4334.98", plano_diario=4335, total_aprovado="576.55", excedente_aprovado="teste")
+    p["campanhas"][0]["conjuntos"][0]["diaria"] = "485.52"
+    d["22"]["daily_budget"] = "48552"
+    d["12"] = dict(d["11"], id="12", name=d["11"]["name"].replace("frio", "quente"), daily_budget="9103")
+    grupos = []
+    for sid, aid in [("23", "35"), ("24", "36")]:
+        d[sid] = dict(d["22"], id=sid, name=sid, campaign_id="12")
+        d[sid].pop("daily_budget")
+        d[aid] = dict(d["33"], id=aid, adset_id=sid)
+        grupos.append(dict(conjunto_id=sid, conjunto=sid, anuncios=1))
+    p["campanhas"].append(dict(campanha_id="12", campanha=d["12"]["name"], diaria="91.03", conjuntos=grupos))
+    api.adsets = lambda cid, **kw: [deepcopy(g) for g in d.values() if g.get("campaign_id") == cid]
+    api.anuncios = lambda sid, **kw: [deepcopy(a) for a in d.values() if a.get("adset_id") == sid]
+    pub.ativar_lote(api, p)
+    out = capsys.readouterr().out
+    assert "576.55" in out and "4911.53" in out and "+576.53" in out
+    chave = out.split()[-1]
+    d["24"]["daily_budget"] = "1000"
+    with pytest.raises(ValueError, match="duplicada"):
+        pub.ativar_lote(api, p, chave)
+    d["24"].pop("daily_budget")
+    api._enviar.assert_not_called()
+    pub.ativar_lote(api, p, chave)
+    assert [x.args[0] for x in api._enviar.call_args_list][-2:] == ["11", "12"]
+
+
+@pytest.mark.parametrize("mudanca", ["peca", "feedback", "revisao", "cta", "utm", "sem_aceite"])
+def test_monitor_e_vinculo_com_previa(capsys, mudanca):
+    api, d, p = _lote()
+    pub.ativar_lote(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    a = d["34"]
+    if mudanca == "peca":
+        a["creative"]["id"] = "111"
+    elif mudanca == "feedback":
+        a["ad_review_feedback"] = {"global": "restrição"}
+    elif mudanca == "revisao":
+        a["effective_status"] = "PENDING_REVIEW"
+    elif mudanca == "cta":
+        a["creative"]["object_story_spec"]["link_data"]["call_to_action"] = {}
+    elif mudanca == "utm":
+        a["creative"]["url_tags"] = ""
+    else:
+        p["autorizar_ativacao"] = False
+    if mudanca not in ("peca", "sem_aceite"):
+        assert pub.monitorar(api, dict(p, autorizacao="")) == ["34"]
+    with pytest.raises(ValueError):
+        pub.ativar_lote(api, p, chave)
+    api._enviar.assert_not_called()
+
+
+def test_revisao_reaberta_bloqueia_campanha(capsys):
+    api, d, p = _lote()
+    pub.ativar_lote(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    enviar = api._enviar.side_effect
+    def reabrir(chave, **dados):
+        d["33"]["effective_status"] = "PENDING_REVIEW"
+        return enviar(chave, **dados)
+    api._enviar.side_effect = reabrir
+    with pytest.raises(ValueError, match="Revisão pendente"):
+        pub.ativar_lote(api, p, chave)
+    assert d["11"]["status"] == "PAUSED"
+
+
+def test_historico_nao_e_booleano():
+    p = plano_imagem()
+    api, docs = cliente(p, imagem=True)
+    for estado in ["", "pendente", "corrigida"]:
+        with pytest.raises(ValueError):
+            pub.executar(api, dict(p, historico_revisao=estado))
+    api._enviar.assert_not_called()
+
+
+@pytest.mark.parametrize("acao", ["renomear", "arquivar", "excluir", "substituir"])
+def test_manutencao(acao, capsys):
+    from scripts.ads import manutencao
+    api, docs, lote = _lote()
+    docs["10"] = dict(docs["11"], id="10", name=docs["11"]["name"].replace("[imagem]", "[anterior]"))
+    p = dict(acao=acao, tipo="campanha", conta=lote["conta"], lancamento=lote["lancamento"], id="10",
+             nome=docs["10"]["name"], novo_nome=docs["10"]["name"].replace("[anterior]", "[nova]"),
+             autorizacao="teste", acao_autorizada=acao, substituta=lote)
+    api.campanhas = lambda *a: [docs["11"], docs["10"]]
+    docs["10/insights"] = {"data": [{"spend": "1.00"}]}
+    if acao == "excluir":
+        with pytest.raises(ValueError, match="Gasto"):
+            manutencao.executar(api, p)
+    docs["10/insights"] = {"data": []}
+    manutencao.executar(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    api._enviar.assert_not_called()
+    manutencao.executar(api, p, chave)
+    api._enviar.assert_called_once()
+    assert docs["11"]["status"] == "PAUSED"
+    if acao == "renomear":
+        assert docs["10"]["name"] == p["novo_nome"]
+    else:
+        assert docs["10"]["status"] == manutencao.STATUS[acao]
+
+
+def test_manutencao_impede_atalho():
+    api = Meta("offline")
+    for dados in ({"status":"DELETED"}, {"status":"ARCHIVED"}, {"name":"novo"}):
+        with pytest.raises(ValueError):
+            api.post("10", **dados)
+
+
+def test_historico_filtra_id(capsys):
+    from scripts.ads import manutencao
+    api, d, p = _lote()
+    api.listar = Mock(return_value=[dict(event_time="antes", event_type="evento1", object_id="11"),
+                                    dict(event_time="depois", event_type="evento2", object_id="12")])
+    d["11"]["status"] = "ACTIVE"
+    manutencao.executar(api, dict(acao="historico", tipo="campanha", id="11", nome=d["11"]["name"],
+                                conta=p["conta"], lancamento=p["lancamento"]))
+    saida = capsys.readouterr().out
+    assert "evento1" in saida and "evento2" not in saida
+    api._enviar.assert_not_called()
+
+
+def test_previa_antes_do_aceite(capsys):
+    api, d, p = _lote()
+    antes = dict(p, autorizar_ativacao=False, autorizacao="", revisao_humana="", rotulos_conferidos=False)
+    pub.ativar_lote(api, antes)
+    chave = capsys.readouterr().out.split()[-1]
+    api._enviar.assert_not_called()
+    pub.ativar_lote(api, p, chave)
+    assert d["11"]["status"] == "ACTIVE"

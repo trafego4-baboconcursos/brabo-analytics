@@ -161,7 +161,7 @@ def executar(api, plano, confirmar=None):
         bases.append((c, s, cr, ads))
         print("Adicionar PAUSED", p["conta"], c["name"], c["id"], c["objective"], s["name"], s["id"],
               s["optimization_goal"], p["anuncio"], p.get("creative_id", "CRIAR"), p.get("imagem", ""), p.get("url") or p["post_testado"],
-              "Preservar anterior", p.get("anterior_id"), cr["object_story_spec"])
+              "Preservar anterior", p.get("anterior_id"), cr["object_story_spec"] if "object_story_spec" in p else "")
     chave = assinatura(["anuncios", plano, bases])
     if confirmar is None:
         print("Prévia sem escrita. Após aprovação use --confirmar", chave)

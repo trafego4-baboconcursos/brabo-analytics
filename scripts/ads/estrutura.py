@@ -89,6 +89,7 @@ def origem(api, p):
 
 
 def montar(api, p):
+    p = {"modo": "CBO", **p}
     exigir(p["modo"] in ("CBO", "ABO") and p["conjuntos"], "Informe modo e conjuntos")
     exigir(p.get("revisao_piloto", "").strip(), "Revise o piloto antes de replicar")
     exigir(not ({"status", "ativar", "daily_budget", "lifetime_budget"} & p.keys()), "Somente criação pausada")
@@ -115,8 +116,10 @@ def montar(api, p):
         for ref in g["anuncios"]:
             a = p["biblioteca"][ref]
             exigir(not set(a) - {"anuncio", "creative_id", "url", "usa_comentarios", "post_testado",
-                                 "teste_entrega", "revisao_criativo", "reprovacao_resolvida", "cta_validado"},
+                                 "teste_entrega", "historico_revisao", "fonte_revisao", "evidencia_correcao", "revisao_criativo", "reprovacao_resolvida", "cta_validado"},
                    "Campo inesperado na peça")
+            exigir(all(k in a for k in ("historico_revisao", "fonte_revisao", "revisao_criativo")),
+                   "Informe revisão e histórico individualmente")
             item = {**p, **g, **a}
             if cbo:
                 item["diaria"] = item["diaria_plano"] = p["total_diario"]
@@ -129,10 +132,6 @@ def montar(api, p):
                    "Anúncio ou criativo duplicado")
             planos[nome][a["anuncio"]] = item
         indexar([{"name": n} for n in planos[nome]])
-        if cbo:
-            grupo.pop("daily_budget")
-            camp.pop("is_adset_budget_sharing_enabled")
-            camp.update(daily_budget=str(total), bid_strategy=grupo.pop("bid_strategy"))
         grupos[nome] = grupo
     indexar(grupos.values())
     return expert, camp, grupos, planos, pecas
@@ -191,7 +190,7 @@ def inventario(api, p, arquivo=None):
             links = referencias[crid]["links"]
             ref = identificador(ad["id"])
             biblioteca[ref] = dict(anuncio=ad["name"], creative_id=crid, url=links[0] if len(links) == 1 else None,
-                                   cta_validado=False, reprovacao_resolvida=False, revisao_criativo="", usa_comentarios=None)
+                                   cta_validado=False, historico_revisao="", fonte_revisao="", revisao_criativo="", usa_comentarios=None)
             itens.append(ref)
             revisao.append(dict(id=ref, status=ad["status"], efetivo=ad["effective_status"]))
         alvo = g["targeting"]
@@ -227,6 +226,7 @@ def capacidade(p, quantidade):
 
 
 def executar(api, p, cid=None, confirmar=None, arquivo=None):
+    p = {"modo": "CBO", **p}
     expert, camp, grupos, planos, pecas = montar(api, p)
     fonte = origem(api, p)
     ids, feitos = situacao(api, p, camp, grupos, planos, cid)

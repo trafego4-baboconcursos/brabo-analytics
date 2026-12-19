@@ -989,3 +989,62 @@ def test_reprovacao_durante_envio_bloqueia_campanha(capsys):
     with pytest.raises(ValueError, match="AD34.*revisão Meta"):
         pub.ativar_lote(api, p, chave)
     assert d["11"]["status"] == "PAUSED"
+
+
+def individual():
+    api, d, lote = _lote()
+    d["11"]["status"] = d["22"]["status"] = "ACTIVE"
+    d["33"].update(campaign_id="11", effective_status="PENDING_REVIEW")
+    p = dict(acao="ativar", tipo="anuncio", id="33", campanha_id="11", conjunto_id="22",
+             conta=lote["conta"], lancamento=lote["lancamento"], nome=d["33"]["name"],
+             campanha=d["11"]["name"], conjunto=d["22"]["name"], creative_id="9", url="https://example.org/",
+             acao_autorizada="ativar", autorizacao="teste", revisao_humana="teste", rotulos_conferidos=True)
+    return api, d, p
+
+
+@pytest.mark.parametrize("cbo", [True, False])
+def test_individual_idempotente(capsys, cbo):
+    from scripts.ads import manutencao as m
+    api, d, p = individual()
+    if cbo:
+        d["11"]["daily_budget"] = d["22"].pop("daily_budget")
+    antes = deepcopy(d)
+    m.executar(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    api._enviar.assert_not_called()
+    m.executar(api, p, chave)
+    m.executar(api, p, chave)
+    api._enviar.assert_called_once_with("33", status="ACTIVE")
+    assert d["33"]["status"] == "ACTIVE"
+    assert all(d[k] == antes[k] for k in ("11", "22", "34"))
+
+
+@pytest.mark.parametrize("erro", ["campanha", "conjunto", "id", "reprovado", "verba", "aceite", "url", "criativo", "pixel", "rotulos"])
+def test_individual_bloqueia(capsys, erro):
+    from scripts.ads import manutencao as m
+    api, d, p = individual()
+    m.executar(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    if erro == "campanha":
+        d["11"]["status"] = "PAUSED"
+    elif erro == "conjunto":
+        d["22"]["status"] = "PAUSED"
+    elif erro == "id":
+        d["33"]["adset_id"] = "99"
+    elif erro == "reprovado":
+        d["33"]["effective_status"] = "DISAPPROVED"
+    elif erro == "verba":
+        d["22"]["daily_budget"] = "10100"
+    elif erro == "aceite":
+        p["autorizacao"] = ""
+    elif erro == "url":
+        p["url"] = "https://example.org/outra"
+    elif erro == "criativo":
+        d["33"]["creative"]["id"] = "42"
+    elif erro == "pixel":
+        d["33"]["tracking_specs"] = []
+    else:
+        p["rotulos_conferidos"] = False
+    with pytest.raises(ValueError):
+        m.executar(api, p, chave)
+    api._enviar.assert_not_called()

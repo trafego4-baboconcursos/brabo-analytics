@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 
+from scripts.ads import publicacao as pub
 from scripts.ads.publicacao import BR, Meta, P, EXPERTS, identificador, exigir, assinatura, ler_lote
 
 CAMPOS = {"campanha": "objective", "conjunto": "campaign_id,optimization_goal",
@@ -72,7 +73,66 @@ def ler(api, p):
     return obj, campanha, mudanca, substituta
 
 
+def ler_ativacao(api, p):
+    exigir(p["tipo"] == "anuncio", "Ativação individual exige anúncio")
+    aid, sid, cid = (identificador(p[k]) for k in ("id", "conjunto_id", "campanha_id"))
+    codigo = p["lancamento"]
+    expert = EXPERTS[codigo.split("-")[0]]
+    exigir(p["conta"] == P.META_EXPERTS[expert]["conta"], "Conta divergente")
+    c = api.get(cid, fields=pub.CAMPOS + ",lifetime_budget")
+    g = api.get(sid, fields=pub.CONJUNTO + ",lifetime_budget")
+    a = api.get(aid, fields=pub.CAMPOS_REVISAO + ",campaign_id")
+    for objeto, chave, nome in ((c, cid, p["campanha"]), (g, sid, p["conjunto"]), (a, aid, p["nome"])):
+        exigir(objeto["id"] == chave and objeto["name"] == nome and "act_"+objeto["account_id"] == p["conta"],
+               "ID, nome ou conta divergente")
+    exigir(c["status"] == g["status"] == "ACTIVE", "Campanha e conjunto precisam estar ativos")
+    exigir(g["campaign_id"] == a["campaign_id"] == cid and a["adset_id"] == sid, "Vínculo divergente")
+    exigir(f"[{codigo}]" in c["name"] and "[tráfego]" in c["name"].lower()
+           and c["objective"] == "OUTCOME_TRAFFIC" and g["destination_type"] == "WEBSITE"
+           and g["optimization_goal"] == "LANDING_PAGE_VIEWS", "Fora do tráfego de imagem")
+    exigir(pub.horario(g["end_time"]) > datetime.now(BR), "Conjunto encerrado")
+    exigir(a["status"] in ("PAUSED", "ACTIVE"), "Status do anúncio incompatível")
+    exigir(a["creative"]["id"] == identificador(p["creative_id"]), "Criativo trocado")
+    erros, pendente = pub.evidencia(a, expert)
+    exigir(not erros, "Anúncio bloqueado por " + ", ".join(erros))
+    exigir(not (pendente and p.get("aguardar_todos") is True), "Aguardar revisão conforme plano")
+    exigir(set(pub.links_do_criativo(a["creative"])) == {p["url"]}, "Destino divergente")
+    return c, g, a
+
+
+def ativar_anuncio(api, p, confirmar=None):
+    c, g, a = ler_ativacao(api, p)
+    print(p["conta"], c["id"], c["name"], g["id"], g["name"], a["id"], a["name"],
+          a["creative"]["id"], p["url"], a["status"], a["effective_status"])
+    if a["status"] == "ACTIVE":
+        print("Já configurado como ACTIVE. Sem escrita. Confira a entrega na Meta.")
+        return
+    escopo = {k: v for k, v in p.items() if k not in ("autorizacao", "acao_autorizada", "revisao_humana",
+                                                      "rotulos_conferidos")}
+
+    def chave(campanha, conjunto, anuncio):
+        fixo = {k: v for k, v in anuncio.items() if k != "effective_status"}
+        return assinatura(["ativar-anuncio-v1", escopo, campanha, conjunto, fixo])
+
+    previa = chave(c, g, a)
+    print("Solicitar ACTIVE só para este anúncio. Sem alterar verba. Entrega sujeita à Meta e à programação.")
+    if confirmar is None:
+        print("Prévia sem escrita. Após autorização específica use --confirmar", previa)
+        return
+    exigir(confirmar == previa, "Prévia alterada")
+    exigir(p.get("acao_autorizada") == "ativar" and p.get("autorizacao", "").strip()
+           and p.get("revisao_humana", "").strip() and p.get("rotulos_conferidos") is True,
+           "Confira autorização da ativação, revisão humana e rótulos")
+    exigir(chave(*ler_ativacao(api, p)) == previa, "Base alterada")
+    api._enviar(a["id"], status="ACTIVE")
+    _, _, atual = ler_ativacao(api, p)
+    exigir(atual["status"] == "ACTIVE", "Resultado incerto. Reconcilie o ID antes de repetir")
+    print("ACTIVE conferido", atual["id"], "Status efetivo", atual["effective_status"])
+
+
 def executar(api, p, confirmar=None):
+    if p["acao"] == "ativar":
+        return ativar_anuncio(api, p, confirmar)
     if p["acao"] == "historico":
         exigir(confirmar is None, "Histórico é somente leitura")
         eventos = ler(api, p)

@@ -3,6 +3,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.concurrency import run_in_threadpool
 
+from frontend.services.capacidades_ia import relatorio_ia
 from frontend.core import (
     templates, logger, get_launches, resolve_launch, _base_ctx,
     list_users, list_invites, ROLE_LABELS, PRODUCT_LABELS,
@@ -28,4 +29,5 @@ async def settings(request: Request, launch_code: str | None = None, open_launch
         all_products=["PBB", "PES", "PI", "PERPETUO"],
         open_launch=open_launch,
     )
+    ctx["capacidades_ia"] = relatorio_ia(ctx.get("current_user"))
     return templates.TemplateResponse("settings.html", ctx)

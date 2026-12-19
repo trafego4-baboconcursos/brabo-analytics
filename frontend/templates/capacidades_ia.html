@@ -1,0 +1,28 @@
+{% if current_user and current_user.role == 'admin' %}
+<section class="section" id="capacidades-ia">
+  <div class="section-title"><i class="ti ti-checklist"></i> Capacidades de IA</div>
+  {% if capacidades_ia %}
+  <details>
+    <summary style="cursor:pointer;line-height:1.6">
+      <strong>{{ capacidades_ia.pendencias|length }} pendências</strong>
+      · {{ capacidades_ia.processos }} processos · {{ capacidades_ia.perfis }} perfis
+      <span style="color:var(--bs-ink-subtle)"> · Auditoria de {{ capacidades_ia.data_br }} (Brasília)</span>
+    </summary>
+    {% for area, itens in capacidades_ia.pendencias|groupby('area') %}
+      <h3 style="font-size:14px;margin:16px 0 4px">{{ area|capitalize|e }} · {{ itens|length }}</h3>
+      {% for item in itens %}
+      <div style="border-bottom:1px solid var(--bs-border);padding:9px 0;overflow-wrap:anywhere">
+        <strong>{{ item.operacao|e }}</strong> · {{ item.tipo|e }}
+        <div style="color:var(--bs-ink-subtle);font-size:13px">{{ item.detalhe|e }}</div>
+      </div>
+      {% endfor %}
+    {% else %}
+      <p>Nenhuma pendência nas verificações estruturais.</p>
+    {% endfor %}
+    <div class="note">Último relatório publicado. Para renovar, execute <code>brabo auditar-capacidades --painel</code> e publique o arquivo revisado.</div>
+  </details>
+  {% else %}
+  <div class="note">Relatório indisponível. Gere a auditoria no Brabo Tools.</div>
+  {% endif %}
+</section>
+{% endif %}

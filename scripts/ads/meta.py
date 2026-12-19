@@ -62,7 +62,7 @@ ERROS_META = {
     1487057: "start_time de ad set que já começou não muda — recriar o ad set",
     1634011: "chave do pixel no tracking_specs é fb_pixel (com underscore)",
     1815045: "conta sem acesso ao pixel (Felipe Nova não acessa o 608 — usar o 990)",
-    1815573: "campo do criativo é imutável — perguntar ao usuário antes de recriar",
+    1815573: "AdCreative imutável. Use scripts.ads.editar no ID do anúncio após prévia",
     1713216: "vídeo sem post de Página — usar o vídeo publicado (page token) no público de engajamento",
     1870049: "público de % de vídeo usa o formato de regra antigo (lista plana)",
     1870053: "público WEBSITE não leva subtype — a rule com event_sources já define",
@@ -111,6 +111,8 @@ class Meta:
         return out
 
     def post(self, caminho: str, **dados) -> dict:
+        if "creative" in dados and caminho.strip("/").isdigit():
+            raise ValueError("Use scripts.ads.editar")
         if dados.get("status") in ("DELETED", "ARCHIVED") or ("name" in dados and caminho.strip("/").isdigit()):
             raise ValueError("Use scripts.ads.manutencao")
         if ({"daily_budget", "lifetime_budget"} & dados.keys() or dados.get("status") == "ACTIVE"

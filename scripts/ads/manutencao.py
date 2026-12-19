@@ -1,4 +1,4 @@
-"""Manutenção por ID de objetos pausados na Meta. Prévia por padrão."""
+"""Manutenção por ID de objetos na Meta. Prévia por padrão."""
 import argparse
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -22,7 +22,8 @@ def ler(api, p):
     exigir(p["conta"] == P.META_EXPERTS[expert]["conta"], "Conta divergente")
     obj = api.get(chave, fields="id,name,status,account_id," + CAMPOS[tipo])
     exigir(obj["id"] == chave and "act_"+obj["account_id"] == p["conta"] and obj["name"] == p["nome"]
-           and (acao == "historico" or obj["status"] == "PAUSED"), "Objeto divergente ou não pausado")
+           and (acao == "historico" or obj["status"] == "PAUSED"
+                or (acao == "renomear" and obj["status"] == "ACTIVE")), "Objeto ou status divergente")
     campanha = obj
     if tipo != "campanha":
         cid = identificador(p["campanha_id"])
@@ -68,6 +69,7 @@ def ler(api, p):
             exigir(tipo == "campanha" and plano["conta"] == p["conta"] and plano["lancamento"] == codigo
                    and len(plano["campanhas"]) == 1 and plano["campanhas"][0]["campanha_id"] != chave,
                    "Confira a substituta")
+            exigir(not plano["campanhas"][0].get("campanha_ativa"), "Substituta precisa estar pausada")
             substituta, pendentes, _ = ler_lote(api, plano)
             exigir(not pendentes, "Substituta em revisão")
     return obj, campanha, mudanca, substituta

@@ -135,7 +135,34 @@ def main() -> int:
     ap.add_argument("--ativos", action="store_true", help="todos de padroes.LISTAS_CADASTRADOS até a data 'ate'")
     ap.add_argument("--criar", action="store_true", help="cria as listas dos lançamentos informados")
     ap.add_argument("--status", nargs="+", metavar="REQUEST_ID", help="status dos pedidos do Google")
+    ap.add_argument("--conferir", action="store_true", help="apenas configuração local, sem ler leads ou enviar dados")
     a = ap.parse_args()
+    if a.conferir:
+        if a.ativos or a.criar or a.status is not None or not a.lancamentos:
+            ap.error("Use --conferir CODIGO sem outras operações")
+        hoje = dt.date.today()
+        pendencias = 0
+        for codigo in a.lancamentos:
+            lanc = codigo.upper()
+            cfg = P.LISTAS_CADASTRADOS.get(lanc)
+            if not cfg:
+                print(lanc, "sem configuração local")
+                pendencias += 1
+                continue
+            try:
+                vigente = bool(lancamentos_ativos({lanc: cfg}, hoje))
+                meta = bool(cfg.get("meta"))
+                par = cfg.get("google")
+                google = isinstance(par, (list, tuple)) and len(par) == 2 and all(par)
+                elegivel = google and google_pode_ingerir(cfg, hoje)
+            except (KeyError, TypeError, ValueError):
+                print(lanc, "configuração local inválida")
+                pendencias += 1
+                continue
+            print(lanc, "vigente", vigente, "Meta configurada", meta, "Google configurado", google,
+                  "VER-5 permite hoje", elegivel, "sem leitura de leads ou envio")
+            pendencias += int(not (vigente and meta and elegivel))
+        return 2 if pendencias else 0
     if a.status:
         from scripts.ads.google import Google
         for s in Google().status_pedidos(a.status):

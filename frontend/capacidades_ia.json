@@ -1,38 +1,7 @@
 {
   "versao": 1,
-  "gerado_em": "2026-12-19T03:16:08+00:00",
-  "processos": 24,
+  "gerado_em": "2026-12-19T03:27:28+00:00",
+  "processos": 27,
   "perfis": 7,
-  "pendencias": [
-    {
-      "area": "criativos",
-      "operacao": "Conferir nomes de peças da pré-qualificação",
-      "tipo": "Avaliar automação",
-      "detalhe": "criativos/PRE_QUALI_PI-JAN-27_NOMES.md"
-    },
-    {
-      "area": "operacional",
-      "operacao": "Conferir etiquetas de envio",
-      "tipo": "Avaliar automação",
-      "detalhe": "operacional/ETIQUETAS_ENVIO_CORREIOS.md"
-    },
-    {
-      "area": "performance",
-      "operacao": "listas_cadastrados.py",
-      "tipo": "Sem vínculo na matriz",
-      "detalhe": "Conferir se o comando precisa de skill"
-    },
-    {
-      "area": "performance",
-      "operacao": "listas_video.py",
-      "tipo": "Sem vínculo na matriz",
-      "detalhe": "Conferir se o comando precisa de skill"
-    },
-    {
-      "area": "performance",
-      "operacao": "publicos.py",
-      "tipo": "Sem vínculo na matriz",
-      "detalhe": "Conferir se o comando precisa de skill"
-    }
-  ]
+  "pendencias": []
 }

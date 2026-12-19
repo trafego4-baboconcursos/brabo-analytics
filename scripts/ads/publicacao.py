@@ -289,19 +289,22 @@ def executar(api, p, ids=None, confirmar=None, retomar=None):
 
 
 def novo_conjunto(api, p, cid, confirmar=None):
-    """Acrescenta um conjunto pausado a uma campanha de imagem em tráfego ainda pausada. Prévia por padrão."""
+    """Acrescenta um conjunto pausado a uma campanha de imagem em tráfego, inclusive CBO ativa. Prévia por padrão."""
     expert, camp, grupo = montar(p)
     exigir(p.get("formato") == "imagem_trafego", "Conjunto extra só no formato imagem_trafego")
     cid = identificador(cid)
-    c = api.get(cid, fields=CAMPOS)
+    c = api.get(cid, fields=CAMPOS + ",lifetime_budget")
+    ativa = c["status"] == "ACTIVE" and "daily_budget" in camp
     exigir(c["id"] == cid and "act_"+c["account_id"] == p["conta"] and c["name"] == camp["name"]
-           and c["status"] == "PAUSED" and c["objective"] == camp["objective"] and int(c.get("daily_budget") or 0) == int(camp.get("daily_budget", 0)),
+           and not int(c.get("lifetime_budget") or 0)
+           and (ativa or c["status"] == "PAUSED") and c["objective"] == camp["objective"] and int(c.get("daily_budget") or 0) == int(camp.get("daily_budget", 0)),
            "Campanha, status ou modo de verba divergente")
     atuais = api.adsets(cid, campos="id,name,status")
-    exigir(atuais and all(x["status"] == "PAUSED" for x in atuais), "A campanha precisa ter só conjuntos pausados")
+    exigir(atuais and all(x["status"] == "PAUSED" or (ativa and x["status"] == "ACTIVE")
+                          for x in atuais), "Status de conjunto inesperado")
     exigir(all(x["name"].strip().casefold() != grupo["name"].strip().casefold() for x in atuais), "Conjunto já existe")
     exigir(horario(p["inicio"]) > datetime.now(BR) and horario(p["fim"]) > datetime.now(BR), "Agende o conjunto antes do início")
-    chave = assinatura(["conjunto", p, camp, grupo, sorted(x["id"] for x in atuais)])
+    chave = assinatura(["conjunto", cid, c["status"], p, camp, grupo, sorted((x["id"], x["status"]) for x in atuais)])
     print("Modo", p.get("modo", "CBO"), "acréscimo diário", 0 if "daily_budget" in camp else p["diaria"])
     print("Acrescentar conjunto pausado", p["conta"], camp["name"], cid, grupo["name"], p["diaria"], p["inicio"], p["fim"])
     print("Públicos", p["incluir"], "Exclusões", p["excluir"], "Orçamento", p["orcamento_ref"], "Conjuntos atuais", [x["id"] for x in atuais])
@@ -374,15 +377,22 @@ def ler_lote(api, p, ativos=(), *, monitor=False):
         modo = item.get("modo", "CBO")
         exigir(modo in ("CBO", "ABO"), "Modo inválido")
         cbo = modo == "CBO"
+        preservar = item.get("campanha_ativa", False)
+        exigir(type(preservar) is bool and (not preservar or (cbo and c["status"] == "ACTIVE")),
+               "Ampliação exige CBO ativa")
         verba = int(c.get("daily_budget") or 0)
         if cbo:
             exigir(verba == centavos(item["diaria"]), "Verba CBO diverge do plano")
-            total += verba
+            if not preservar or monitor:
+                total += verba
         else:
             exigir(not verba and "diaria" not in item, "ABO com verba na campanha")
         if not monitor:
-            exigir(c["status"] == ("ACTIVE" if cid in ativos else "PAUSED"), "Status inesperado da campanha")
+            exigir(c["status"] == ("ACTIVE" if preservar or cid in ativos else "PAUSED"), "Status inesperado da campanha")
         grupos = api.adsets(cid, campos=CONJUNTO + ",lifetime_budget")
+        if preservar:
+            alvos = {identificador(x["conjunto_id"]) for x in item["conjuntos"]}
+            grupos = [g for g in grupos if g["id"] in alvos]
         exigir(grupos and sorted(g["id"] for g in grupos) == sorted(identificador(x["conjunto_id"]) for x in item["conjuntos"]),
                "Conjuntos da campanha divergem do plano")
         lista = []
@@ -454,7 +464,14 @@ def impacto(p, total):
 
 def ativar_lote(api, p, confirmar=None):
     ordem, pendentes, total = ler_lote(api, p)
-    exigir(total == centavos(p["total_aprovado"]), "Total do lote divergente")
+    preservadas = {i["campanha_id"] for i in p["campanhas"] if i.get("campanha_ativa")}
+    ja_ativo = sum(int(c["daily_budget"]) for c, _ in ordem if c["id"] in preservadas)
+    if preservadas:
+        exigir(centavos(p["ativo_atual"]) >= ja_ativo, "Inclua as CBOs ativas na base atual")
+        print("Manter CBO ativa sem alterar diária", sorted(preservadas))
+    aprovado = p["total_aprovado"]
+    exigir(total == (0 if type(aprovado) in (int, float) and aprovado == 0 else centavos(aprovado)),
+           "Total do lote divergente")
     quantidade = 0
     for c, lista in ordem:
         print(c["id"], c["name"], "CBO" if int(c.get("daily_budget") or 0) else "ABO")
@@ -501,10 +518,13 @@ def ativar_lote(api, p, confirmar=None):
         for g, anuncios in lista:
             for a in anuncios:
                 ligar(a)
+            if c["id"] in preservadas:
+                conferir()
             ligar(g)
     for c, _ in ordem:
-        conferir()
-        ligar(c)
+        if c["id"] not in preservadas:
+            conferir()
+            ligar(c)
     restantes = conferir()
     print("ACTIVE conferido em", quantidade, "anúncios. Entrega depende da Meta. Em revisão ou processamento", restantes)
 

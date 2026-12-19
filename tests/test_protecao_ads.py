@@ -901,6 +901,8 @@ def test_manutencao(acao, capsys):
     p = dict(acao=acao, tipo="campanha", conta=lote["conta"], lancamento=lote["lancamento"], id="10",
              nome=docs["10"]["name"], novo_nome=docs["10"]["name"].replace("[anterior]", "[nova]"),
              autorizacao="teste", acao_autorizada=acao, substituta=lote)
+    if acao == "renomear":
+        docs["10"]["status"] = "ACTIVE"
     api.campanhas = lambda *a: [docs["11"], docs["10"]]
     docs["10/insights"] = {"data": [{"spend": "1.00"}]}
     if acao == "excluir":
@@ -915,6 +917,7 @@ def test_manutencao(acao, capsys):
     assert docs["11"]["status"] == "PAUSED"
     if acao == "renomear":
         assert docs["10"]["name"] == p["novo_nome"]
+        assert docs["10"]["status"] == "ACTIVE"
     else:
         assert docs["10"]["status"] == manutencao.STATUS[acao]
 
@@ -1047,4 +1050,88 @@ def test_individual_bloqueia(capsys, erro):
         p["rotulos_conferidos"] = False
     with pytest.raises(ValueError):
         m.executar(api, p, chave)
+    api._enviar.assert_not_called()
+
+
+def test_ampliar_cbo_ativa_sem_interromper(capsys):
+    from scripts.ads import estrutura as e
+    p, api, docs = estrutura_fake("CBO")
+    segundo = p["conjuntos"].pop()
+    e.executar(api, p)
+    e.executar(api, p, confirmar=capsys.readouterr().out.split()[-1])
+    campanha, = api.campanhas()
+    cid = campanha["id"]
+    primeiro, = api.adsets(cid)
+    for obj in (campanha, primeiro, *api.anuncios(primeiro["id"])):
+        obj["status"] = "ACTIVE"
+    docs["900"] = dict(campanha, id="900", name="origem", daily_budget="10000")
+    docs["901"] = dict(primeiro, id="901", campaign_id="900")
+    docs["902"] = dict(primeiro, id="902", campaign_id="900", name=segundo["conjunto"],
+                       targeting={"custom_audiences": [{"id": "2"}]})
+    p.update(origem="900", nome_origem="origem", objetivo_origem=campanha["objective"])
+    segundo["origem_id"] = "902"
+    antes = deepcopy(docs)
+    api._enviar.reset_mock()
+    p["conjuntos"] = [segundo]
+    e.executar(api, p, cid)
+    chave = capsys.readouterr().out.split()[-1]
+    primeiro["status"] = "PAUSED"
+    with pytest.raises(ValueError, match="alterada"):
+        e.executar(api, p, cid, chave)
+    primeiro["status"] = "ACTIVE"
+    api._enviar.assert_not_called()
+    e.executar(api, p, cid, chave)
+    assert all(docs[k] == v for k, v in antes.items())
+    assert [c.args[0].split("/")[-1] for c in api._enviar.call_args_list] == ["adsets", "ads", "ads"]
+    assert all(docs[k]["status"] == "PAUSED" for k in docs.keys() - antes.keys())
+    api._enviar.reset_mock()
+    e.executar(api, p, cid)
+    api._enviar.assert_not_called()
+
+
+def ampliacao_cbo():
+    api, docs, p = _lote()
+    docs["11"].update(status="ACTIVE", daily_budget="48552")
+    docs["22"].pop("daily_budget")
+    docs["23"] = dict(docs["22"], id="23", name="1%", status="ACTIVE")
+    docs["34"]["effective_status"] = "PENDING_REVIEW"
+    api.adsets = lambda cid, **kw: [deepcopy(docs[k]) for k in ("22", "23")]
+    item = p["campanhas"][0]
+    item.update(modo="CBO", diaria=485.52, campanha_ativa=True)
+    item["conjuntos"][0].pop("diaria")
+    p.update(total_aprovado=0, ativo_atual=4911.53, plano_diario=4911.53)
+    return api, docs, p
+
+
+def test_ativar_apenas_novo_publico(capsys):
+    api, docs, p = ampliacao_cbo()
+    antes = deepcopy(docs)
+    pub.ativar_lote(api, p)
+    previa = capsys.readouterr().out
+    assert "Acréscimo 0.00 Projeção 4911.53" in previa
+    api._enviar.assert_not_called()
+    pub.ativar_lote(api, p, previa.split()[-1])
+    assert [c.args[0] for c in api._enviar.call_args_list] == ["33", "34", "22"]
+    assert all(docs[k] == antes[k] for k in ("11", "23"))
+
+
+@pytest.mark.parametrize("erro", ["status", "base", "verba", "alvo", "aceite", "reprovado"])
+def test_ampliacao_bloqueia_divergencia(erro, capsys):
+    api, docs, p = ampliacao_cbo()
+    pub.ativar_lote(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    if erro == "status":
+        docs["11"]["status"] = "PAUSED"
+    elif erro == "base":
+        p["ativo_atual"] = 100
+    elif erro == "verba":
+        docs["11"]["daily_budget"] = "50000"
+    elif erro == "alvo":
+        p["campanhas"][0]["conjuntos"] = []
+    elif erro == "aceite":
+        p["autorizar_ativacao"] = False
+    else:
+        docs["34"]["effective_status"] = "DISAPPROVED"
+    with pytest.raises(ValueError):
+        pub.ativar_lote(api, p, chave)
     api._enviar.assert_not_called()

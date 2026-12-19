@@ -60,7 +60,7 @@ def conferir_grupo(real, grupo, conta, cid):
     pub.conferir_alvo(real["targeting"], grupo["targeting"])
 
 
-def origem(api, p):
+def origem(api, p, parcial=False):
     if not p.get("origem"):
         return None
     cid = identificador(p["origem"])
@@ -69,21 +69,21 @@ def origem(api, p):
            and c["name"] == p["nome_origem"] and c["objective"] == p["objetivo_origem"]
            and not int(c.get("lifetime_budget") or 0), "Origem divergente")
     cbo = int(c.get("daily_budget") or 0) > 0
-    exigir(cbo == (p["modo"] == "CBO"), "Modo de verba diferente da origem")
+    exigir(parcial or cbo == (p["modo"] == "CBO"), "Modo de verba diferente da origem")
     reais = api.adsets(cid, campos=GRUPO)
     por_id = {g["id"]: g for g in reais}
     ids = [identificador(g["origem_id"]) for g in p["conjuntos"]]
-    exigir(len(set(ids)) == len(ids) and set(ids) == set(por_id), "Confira todos os conjuntos da origem")
+    exigir(len(set(ids)) == len(ids) and (set(ids) <= set(por_id) if parcial else set(ids) == set(por_id)), "Confira todos os conjuntos da origem")
     for item in p["conjuntos"]:
         g = por_id[item["origem_id"]]
         exigir(g["campaign_id"] == cid and "act_"+g["account_id"] == p["conta"]
                and g["name"] == item["conjunto"] and not int(g.get("lifetime_budget") or 0)
                and (int(g.get("daily_budget") or 0) > 0) != cbo, "Conjunto de origem divergente")
-        if not cbo:
+        if not cbo and not parcial:
             exigir(int(g["daily_budget"]) == centavos(item["diaria"]), "Diária diferente da origem")
         inc = sorted(a["id"] for a in g["targeting"]["custom_audiences"])
         exigir(inc == sorted(item["incluir"]), "Público diferente da origem")
-    if cbo:
+    if cbo and not parcial:
         exigir(int(c["daily_budget"]) == centavos(p["total_diario"]), "CBO diferente da origem")
     return c, por_id
 
@@ -137,14 +137,37 @@ def montar(api, p):
     return expert, camp, grupos, planos, pecas
 
 
-def situacao(api, p, camp, grupos, planos, cid):
+def separar_preservados(reais, grupos):
+    indexar([*grupos.values(), *(g for g in reais if g["name"] not in grupos)])
+    preservados = {}
+    novos = {str(a["id"]) for g in grupos.values() for a in g["targeting"]["custom_audiences"]}
+    for g in reais:
+        if g["name"] in grupos:
+            exigir(g["status"] == "PAUSED", "Informe no plano somente conjuntos novos ou incompletos pausados")
+            continue
+        exigir(g["status"] in ("ACTIVE", "PAUSED"), "Estado inesperado no conjunto existente")
+        usados = {str(a["id"]) for a in g["targeting"].get("custom_audiences", [])}
+        exigir(not novos.intersection(usados), "Público já incluído em conjunto existente")
+        preservados[g["id"]] = [g["name"], g["status"], sorted(usados)]
+    return preservados
+
+
+def do_plano(api, cid, grupos, preservados):
+    reais = api.adsets(cid, campos=GRUPO)
+    if preservados is None:
+        return reais
+    exigir(separar_preservados(reais, grupos) == preservados, "Conjuntos preservados mudaram")
+    return [g for g in reais if g["name"] in grupos]
+
+
+def situacao(api, p, camp, grupos, planos, cid, preservados=None):
     if cid is None:
         exigir(not any(c["name"].strip().casefold() == camp["name"].strip().casefold()
                        for c in api.campanhas(p["conta"], p["lancamento"])), "Já existe. Use --retomar com ID")
         return {}, {}
     exigir(cid != p.get("origem"), "Destino igual à origem")
     conferir_campanha(api.get(identificador(cid), fields=CAMPOS), camp, p["conta"], cid)
-    reais = api.adsets(cid, campos=GRUPO)
+    reais = do_plano(api, cid, grupos, preservados)
     indexar(reais)
     ids, feitos = {}, {}
     for g in reais:
@@ -228,8 +251,16 @@ def capacidade(p, quantidade):
 def executar(api, p, cid=None, confirmar=None, arquivo=None):
     p = {"modo": "CBO", **p}
     expert, camp, grupos, planos, pecas = montar(api, p)
-    fonte = origem(api, p)
-    ids, feitos = situacao(api, p, camp, grupos, planos, cid)
+    preservados = None
+    if cid and p["modo"] == "CBO":
+        atual = api.get(identificador(cid), fields=CAMPOS)
+        if atual["status"] == "ACTIVE":
+            camp = dict(camp, status="ACTIVE")
+            conferir_campanha(atual, camp, p["conta"], cid)
+            preservados = separar_preservados(api.adsets(cid, campos=GRUPO), grupos)
+            print("CBO ativa preservada. Acréscimo diário zero. Conjuntos preservados", sorted(preservados))
+    fonte = origem(api, p, parcial=preservados is not None)
+    ids, feitos = situacao(api, p, camp, grupos, planos, cid, preservados)
     previstos = codigos("\n".join(n for ads in planos.values() for n in ads))
     referencia = mapa(arquivo)
     capacidade(p, sum(map(len, planos.values())))
@@ -238,7 +269,7 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
         exigir(horario(p["inicio"]) > datetime.now(pub.BR), "Agende o início dos novos conjuntos")
     if fonte:
         print("Origem", p["origem"], p["nome_origem"], p["objetivo_origem"], "Destino", camp["objective"])
-    print("PAUSED", p["conta"], camp["name"], cid or "nova", p["modo"], p["total_diario"], "por dia",
+    print("Novos itens PAUSED", p["conta"], camp["name"], cid or "nova", p["modo"], p["total_diario"], "por dia",
           p["inicio"], p["fim"], p["orcamento_ref"])
     for ref in sorted({r for g in p["conjuntos"] for r in g["anuncios"]}):
         a = p["biblioteca"][ref]
@@ -256,20 +287,20 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
     if all(len(feitos.get(n, {})) == len(ads) for n, ads in planos.items()):
         print("Completo. Nenhuma escrita.")
         return
-    chave = assinatura(["estrutura-v1", p, fonte, camp, grupos, pecas, cid, ids, feitos, sorted(referencia)])
+    chave = assinatura(["estrutura-v2", preservados, p, fonte, camp, grupos, pecas, cid, ids, feitos, sorted(referencia)])
     if confirmar is None:
         print("Prévia sem escrita. Após aprovação use --confirmar", chave)
         return
     exigir(chave == confirmar, "Prévia alterada")
     conta = p["conta"]
-    exigir(origem(api, p) == fonte and situacao(api, p, camp, grupos, planos, cid) == (ids, feitos),
+    exigir(origem(api, p, parcial=preservados is not None) == fonte and situacao(api, p, camp, grupos, planos, cid, preservados) == (ids, feitos),
            "Base alterada")
     if not cid:
         cid = identificador(api._enviar(conta+"/campaigns", **camp)["id"])
         print("Campanha", cid, flush=True)
     for nome, grupo in grupos.items():
         conferir_campanha(api.get(cid, fields=CAMPOS), camp, conta, cid)
-        atuais = api.adsets(cid, campos=GRUPO)
+        atuais = do_plano(api, cid, grupos, preservados)
         exigir(len(atuais) == len(ids) and {x["name"]: x["id"] for x in atuais} == ids, "Conjuntos mudaram")
         for existente in atuais:
             conferir_grupo(existente, grupos[existente["name"]], conta, cid)
@@ -293,7 +324,7 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
             print("Anúncio", aid, anuncio, flush=True)
             pub.conferir_anuncio(api, item, sid, aid, expert)
             feitos[nome][anuncio] = aid
-    exigir(situacao(api, p, camp, grupos, planos, cid) == (ids, feitos), "Reconcilie IDs")
+    exigir(situacao(api, p, camp, grupos, planos, cid, preservados) == (ids, feitos), "Reconcilie IDs")
     print("Conferido", cid, len(ids), "conjuntos", sum(map(len, feitos.values())), "anúncios pausados")
 
 

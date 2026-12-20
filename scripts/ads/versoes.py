@@ -11,6 +11,16 @@ from scripts.ads import publicacao as pub
 from scripts.ads.publicacao import exigir, identificador, P, Meta, assinatura
 
 
+def pub_estavel(obj):
+    """Ignora a miniatura temporária assinada (image_url) que a Meta devolve a cada leitura de vídeo."""
+    if isinstance(obj, dict):
+        return {k: pub_estavel(v) for k, v in obj.items()
+                if k != "image_url" or not str(v).startswith("https://www.facebook.com/ads/image/")}
+    if isinstance(obj, (list, tuple)):
+        return [pub_estavel(v) for v in obj]
+    return obj
+
+
 def contexto(p):
     codigo = p["lancamento"]
     exigir(re.fullmatch(r"(PI|PES|PBB)-(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)-[0-9]{2}", codigo),
@@ -83,6 +93,32 @@ def enviar_imagem(api, p, confirmar=None):
     exigir(confirmar == chave, "Prévia alterada")
     exigir(hashlib.sha256(arquivo.read_bytes()).hexdigest() == sha, "Arquivo mudou")
     return subir(api, p, arquivo, dados)
+
+
+def enviar_video(api, p, confirmar=None):
+    """Sobe um vídeo local à biblioteca da conta. Prévia por padrão; a assinatura prende o conteúdo do arquivo."""
+    contexto(dict(p, anuncio=p.get("anuncio", "AD0")))
+    arquivo = Path(p["video"])
+    exigir(arquivo.suffix.lower() in (".mp4", ".mov") and arquivo.is_file(), "Vídeo inexistente ou formato inválido")
+    nome = p["nome"].strip()
+    exigir(nome, "Informe o nome do vídeo")
+    h = hashlib.sha256()
+    with open(arquivo, "rb") as f:
+        for bloco in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(bloco)
+    sha = h.hexdigest()
+    chave = assinatura(["video", p["conta"], p["lancamento"], nome, arquivo.name, sha])
+    print("Subir vídeo na biblioteca", p["conta"], p["lancamento"], nome, arquivo.stat().st_size, "bytes sha256", sha)
+    if confirmar is None:
+        print("Prévia sem escrita. Após aprovação use --confirmar", chave)
+        return
+    exigir(confirmar == chave, "Prévia alterada")
+    vid = api.subir_video(p["conta"], arquivo, nome)
+    print("video_id", vid, flush=True)
+    lido = api.get(vid, fields="id,title,length")
+    exigir(lido.get("id") == vid and lido.get("title") == nome, "Vídeo não aparece na biblioteca com o nome enviado")
+    print("Vídeo conferido", lido)
+    return vid
 
 
 def subir(api, p, arquivo, dados):
@@ -162,7 +198,7 @@ def executar(api, plano, confirmar=None):
         print("Adicionar PAUSED", p["conta"], c["name"], c["id"], c["objective"], s["name"], s["id"],
               s["optimization_goal"], p["anuncio"], p.get("creative_id", "CRIAR"), p.get("imagem", ""), p.get("url") or p["post_testado"],
               "Preservar anterior", p.get("anterior_id"), cr["object_story_spec"] if "object_story_spec" in p else "")
-    chave = assinatura(["anuncios", plano, bases])
+    chave = assinatura(["anuncios", plano, pub_estavel(bases)])
     if confirmar is None:
         print("Prévia sem escrita. Após aprovação use --confirmar", chave)
         return
@@ -172,7 +208,7 @@ def executar(api, plano, confirmar=None):
         sid = s["id"]
         anteriores = criados.setdefault(sid, [])
         esperado = sorted(ads + anteriores, key=lambda a: a["id"])
-        exigir(ler(api, p) == (c, s, cr, esperado), "Conjunto mudou durante o lote")
+        exigir(pub_estavel(ler(api, p)) == pub_estavel((c, s, cr, esperado)), "Conjunto mudou durante o lote")
         expert = contexto(p)
         if "object_story_spec" in p:
             item = p
@@ -184,7 +220,7 @@ def executar(api, plano, confirmar=None):
             p = dict(p, creative_id=cr["id"])
             p.pop("object_story_spec")
             p.pop("imagem", None)
-            exigir(ler(api, p) == (c, s, cr, esperado), "Destino ou criativo mudou antes do anúncio")
+            exigir(pub_estavel(ler(api, p)) == pub_estavel((c, s, cr, esperado)), "Destino ou criativo mudou antes do anúncio")
         aid = api._criar_anuncio_pausado(p["conta"], sid, p["anuncio"], cr["id"], expert)
         print("Anúncio", aid, "conjunto", sid, flush=True)
         pub.conferir_anuncio(api, p, sid, aid, expert)
@@ -198,11 +234,12 @@ def main():
     modo = parser.add_mutually_exclusive_group()
     modo.add_argument("--criativo", action="store_true")
     modo.add_argument("--imagem", action="store_true")
+    modo.add_argument("--video", action="store_true")
     parser.add_argument("--confirmar")
     args = parser.parse_args()
     try:
         plano = json.loads(args.plano.read_text(encoding="utf-8-sig"))
-        (preparar if args.criativo else enviar_imagem if args.imagem else executar)(Meta(), plano, args.confirmar)
+        (preparar if args.criativo else enviar_imagem if args.imagem else enviar_video if args.video else executar)(Meta(), plano, args.confirmar)
     except Exception as exc:
         print("Interrompido. Reconcilie IDs antes de repetir.",
               str(exc) if type(exc) is ValueError else type(exc).__name__)

@@ -155,6 +155,10 @@ def conferir_alvo(real, esperado):
     for campo in ("age_min", "age_max", "targeting_automation", "geo_locations",
                   "publisher_platforms", "facebook_positions", "instagram_positions"):
         a, b = real.get(campo), esperado.get(campo)
+        if campo == "geo_locations":
+            # Em ThruPlay o Meta descarta frequently_in; as reels de origem ficam só com home e recent.
+            a, b = [{**x, "location_types": sorted(set(x.get("location_types", [])) - {"frequently_in"})} if isinstance(x, dict) else x
+                    for x in (a, b)]
         if isinstance(b, list):
             a, b = sorted(a or []), sorted(b)
         exigir(a == b, f"Segmentação divergente em {campo}")
@@ -413,6 +417,10 @@ def ler_lote(api, p, ativos=(), *, monitor=False):
                 exigir(diaria == centavos(esperado["diaria"]), "Verba do conjunto diverge do plano")
                 total += diaria
             anuncios = sorted(api.anuncios(g["id"], campos=CAMPOS_REVISAO), key=lambda x: x["id"])
+            adiados = {identificador(x) for x in esperado.get("adiar", [])}
+            exigir(adiados <= {a["id"] for a in anuncios}, "Anúncio adiado não pertence ao conjunto")
+            exigir(all(a["status"] == "PAUSED" for a in anuncios if a["id"] in adiados), "Anúncio adiado precisa seguir pausado")
+            anuncios = [a for a in anuncios if a["id"] not in adiados]
             exigir(anuncios and len(anuncios) == esperado["anuncios"], "Quantidade de anúncios diverge do plano")
             exigir(len({a["name"] for a in anuncios}) == len(anuncios), "Nome de anúncio repetido")
             for a in anuncios:

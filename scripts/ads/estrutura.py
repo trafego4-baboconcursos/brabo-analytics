@@ -22,6 +22,15 @@ def indexar(itens):
     return saida
 
 
+def estavel(obj):
+    """Remove a miniatura temporária assinada (image_url) que a Meta devolve a cada leitura do vídeo."""
+    if isinstance(obj, dict):
+        return {k: estavel(v) for k, v in obj.items() if k != "image_url" or not str(v).startswith("https://www.facebook.com/ads/image/")}
+    if isinstance(obj, list):
+        return [estavel(v) for v in obj]
+    return obj
+
+
 def codigos(texto):
     return set(re.findall(r"\bAD\d+\b", texto.upper()))
 
@@ -53,8 +62,11 @@ def conferir_grupo(real, grupo, conta, cid):
            and not int(real.get("lifetime_budget") or 0)
            and int(real.get("daily_budget") or 0) == int(grupo.get("daily_budget", 0)),
            "Vínculo ou verba do conjunto divergente")
-    for campo in ("name", "status", "billing_event", "destination_type", "optimization_goal", "promoted_object"):
+    for campo in ("name", "status", "billing_event", "destination_type", "optimization_goal"):
         exigir(real.get(campo) == grupo.get(campo), f"Conjunto divergente em {campo}")
+    # a Meta acrescenta smart_pse_enabled=False ao promoted_object; só esse padrão é aceito
+    exigir({k: v for k, v in (real.get("promoted_object") or {}).items() if not (k == "smart_pse_enabled" and v is False)}
+           == (grupo.get("promoted_object") or {}) , "Conjunto divergente em promoted_object")
     for campo in ("start_time", "end_time"):
         exigir(horario(real[campo]) == horario(grupo[campo]), "Janela divergente")
     pub.conferir_alvo(real["targeting"], grupo["targeting"])
@@ -287,7 +299,7 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
     if all(len(feitos.get(n, {})) == len(ads) for n, ads in planos.items()):
         print("Completo. Nenhuma escrita.")
         return
-    chave = assinatura(["estrutura-v2", preservados, p, fonte, camp, grupos, pecas, cid, ids, feitos, sorted(referencia)])
+    chave = assinatura(["estrutura-v2", preservados, p, fonte, camp, grupos, estavel(pecas), cid, ids, feitos, sorted(referencia)])
     if confirmar is None:
         print("Prévia sem escrita. Após aprovação use --confirmar", chave)
         return
@@ -314,7 +326,7 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
             if anuncio in feitos[nome]:
                 continue
             crid = item["creative_id"]
-            exigir(api.get(crid, fields=pub.CRIATIVO) == pecas[crid], "Criativo mudou")
+            exigir(estavel(api.get(crid, fields=pub.CRIATIVO)) == estavel(pecas[crid]), "Criativo mudou")
             conferir_campanha(api.get(cid, fields=CAMPOS), camp, conta, cid)
             conferir_grupo(api.get(sid, fields=GRUPO), grupo, conta, cid)
             atuais = api.anuncios(sid, campos="id,name")

@@ -135,6 +135,34 @@ class Meta:
             raise RuntimeError("Resposta inesperada do adimages")
         return imagens[0]["hash"]
 
+    def subir_video(self, conta: str, arquivo, nome: str, *, parte: int = 8 * 1024 * 1024) -> str:
+        """Envia um MP4/MOV em partes à biblioteca de vídeos da conta (advideos) e devolve o video_id.
+
+        Fluxo start/transfer/finish. Cada parte é um POST; erro de uma parte interrompe sem repetir
+        (confira o ID antes de tentar de novo)."""
+        arquivo = Path(arquivo)
+        if arquivo.suffix.lower() not in (".mp4", ".mov") or not arquivo.is_file():
+            raise ValueError("Informe um arquivo MP4 ou MOV existente")
+        tamanho = arquivo.stat().st_size
+        r = self._enviar(f"{conta}/advideos", upload_phase="start", file_size=tamanho)
+        sessao, vid = r["upload_session_id"], r["video_id"]
+        ini, fim = int(r["start_offset"]), int(r["end_offset"])
+        with open(arquivo, "rb") as f:
+            while ini < tamanho:
+                f.seek(ini)
+                pedaco = f.read(min(fim - ini, parte))
+                resp = _http("POST", f"{self.base}/{conta}/advideos", tentativas=1, timeout=600,
+                             data={"access_token": self.token, "upload_phase": "transfer",
+                                   "upload_session_id": sessao, "start_offset": ini},
+                             files={"video_file_chunk": (arquivo.name, pedaco)}).json()
+                if "error" in resp:
+                    raise MetaErro(f"{conta}/advideos", resp["error"])
+                ini, fim = int(resp["start_offset"]), int(resp["end_offset"])
+        fim_r = self._enviar(f"{conta}/advideos", upload_phase="finish", upload_session_id=sessao, title=nome)
+        if not fim_r.get("success"):
+            raise RuntimeError("Upload de vídeo não confirmado")
+        return vid
+
     def _enviar(self, caminho, **dados):
         # Um timeout de escrita é ambíguo. Não repetir a criação ou o ajuste.
         r = _http("POST", f"{self.base}/{caminho.lstrip('/')}", tentativas=1,

@@ -3,7 +3,9 @@
 Regras que este módulo garante sozinho (ver MANUAL_OPERACAO_ADS.md):
 - erro de API vira exceção com o código e a explicação conhecida — o helper antigo de debug imprimia o erro e
   devolvia lista vazia, o que num relatório de verba vira "R$ 0" em silêncio;
-- campanha VIDEO nunca é mutada (MUTATE_NOT_ALLOWED permanente) — levanta ManualObrigatorio antes de tentar;
+- campanha VIDEO (GADS-1): campanha e grupos não mudam pela API (MUTATE_NOT_ALLOWED) — levanta ManualObrigatorio
+  antes de tentar. Passam: a verba (orçamento é recurso separado, `definir_verba_diaria`) e o anúncio
+  responsivo de vídeo na v24+ (`mutar_anuncios_video`, `status_anuncios_video`);
 - verba só em orçamento próprio (compartilhado já estourou 337,8% no PES-SET-26);
 - status muda nos 3 níveis e é conferido;
 - em Demand Gen (público agrupado) exclusão entra no resource Audience, nunca como user_list solto no grupo;
@@ -41,7 +43,8 @@ def _http(metodo: str, url: str, tentativas: int = 3, **kw) -> requests.Response
             time.sleep(5 * n)
 
 ERROS_GOOGLE = {
-    "MUTATE_NOT_ALLOWED": "campanha VIDEO — a API nunca muta (permanente, não é nível de acesso). Fazer na interface.",
+    "MUTATE_NOT_ALLOWED": "campanha VIDEO — campanha e grupos só na interface (GADS-1). Verba: definir_verba_diaria; "
+                          "anúncio: mutar_anuncios_video (v24+). Não é nível de acesso.",
     "CANNOT_ADD_AUDIENCE_SEGMENT_CRITERION_WHEN_AUDIENCE_GROUPED_IS_SET":
         "público agrupado: editar o resource Audience (adicionar_exclusao_grupo), não user_list solto no grupo",
     "ONE_AUDIENCE_ALLOWED_PER_AD_GROUP": "Demand Gen aceita 1 Audience por grupo — juntar os segmentos num Audience só",
@@ -69,7 +72,7 @@ class GoogleErro(RuntimeError):
 
 
 class ManualObrigatorio(RuntimeError):
-    """A operação pedida só existe na interface do Google Ads (campanha VIDEO)."""
+    """A operação pedida só existe na interface do Google Ads (campanha ou grupo de campanha VIDEO)."""
 
 
 class Google:
@@ -141,8 +144,49 @@ class Google:
     def _nao_video(self, conta: str, campanha_id: str) -> dict:
         c = self._campanha(conta, campanha_id)
         if c["campaign"].get("advertisingChannelType") == "VIDEO":
-            raise ManualObrigatorio(f"{c['campaign']['name']} é VIDEO — a API não muta; fazer na interface")
+            raise ManualObrigatorio(f"{c['campaign']['name']} é VIDEO — campanha e grupos só na interface (GADS-1); "
+                                    "verba: definir_verba_diaria; anúncios: status_anuncios_video/mutar_anuncios_video")
         return c
+
+    def _so_video(self, conta: str, campanha_id: str) -> dict:
+        c = self._campanha(conta, campanha_id)
+        if c["campaign"].get("advertisingChannelType") != "VIDEO":
+            raise ValueError(f"{c['campaign']['name']} não é VIDEO — use os métodos normais")
+        return c
+
+    # ------------------------------------------------------------------ anúncio em campanha VIDEO (v24+)
+    def mutar_anuncios_video(self, conta: str, campanha_id: str, recurso: str, operacoes: list[dict],
+                             validar: bool = False) -> list[dict]:
+        """Cria/edita anúncio responsivo de vídeo (VIDEO_RESPONSIVE_AD) numa campanha VIDEO. `recurso` =
+        adGroupAds (criar, status) ou ads (editar o anúncio, ex.: url_custom_parameters). Usa
+        P.GOOGLE_API_VERSAO_ANUNCIO_VIDEO, porque a v23 recusa. Ao criar, videos, business_name e logo_images
+        são obrigatórios. Rodar antes com validar=True. Campanha e grupo continuam só na interface."""
+        if recurso not in ("adGroupAds", "ads"):
+            raise ManualObrigatorio(f"{recurso} em campanha VIDEO não muda pela API (GADS-1)")
+        self._so_video(conta, campanha_id)
+        return Google(P.GOOGLE_API_VERSAO_ANUNCIO_VIDEO)._mutar(conta, recurso, operacoes, validar)
+
+    def status_anuncios_video(self, conta: str, campanha_id: str, status: str, ad_ids: list[str] | None = None,
+                              validar: bool = False) -> int:
+        """ENABLED/PAUSED nos anúncios de uma campanha VIDEO (todos ou só `ad_ids`) e confere por releitura.
+        Campanha e grupo não mudam pela API: se estiverem pausados, o anúncio ativo não veicula."""
+        assert status in ("ENABLED", "PAUSED")
+        ads = [a["adGroupAd"] for a in self.buscar(conta, f"""SELECT ad_group_ad.resource_name, ad_group_ad.ad.id
+            FROM ad_group_ad WHERE campaign.id = {campanha_id} AND ad_group_ad.status != 'REMOVED'""")
+               if ad_ids is None or str(a["adGroupAd"]["ad"]["id"]) in {str(i) for i in ad_ids}]
+        if not ads:
+            return 0
+        self.mutar_anuncios_video(conta, campanha_id, "adGroupAds", [
+            {"update": {"resourceName": a["resourceName"], "status": status}, "updateMask": "status"} for a in ads],
+            validar=validar)
+        if not validar:
+            nomes = {a["resourceName"] for a in ads}
+            errados = [a["adGroupAd"]["resourceName"] for a in self.buscar(conta, f"""SELECT ad_group_ad.resource_name,
+                ad_group_ad.status FROM ad_group_ad WHERE campaign.id = {campanha_id}""")
+                       if a["adGroupAd"]["resourceName"] in nomes and a["adGroupAd"]["status"] != status]
+            if errados:
+                raise RuntimeError(f"status não aplicou em {len(errados)} anúncio(s): {errados[:3]}")
+        return len(ads)
 
     # ------------------------------------------------------------------ status, verba, datas
     def definir_fim(self, conta: str, campanha_id: str, data: str) -> None:
@@ -173,7 +217,8 @@ class Google:
         return {"grupos": len(grupos), "anuncios": len(ads)}
 
     def _validar_verba(self, plano, alvo):
-        c = self._nao_video(plano["conta"], plano["id"])
+        # Vale também para VIDEO: o orçamento é recurso separado e aceita mutação (GADS-1, testado 09/12/26).
+        c = self._campanha(plano["conta"], plano["id"])
         camp, b = c["campaign"], c["campaignBudget"]
         if camp["name"] != plano["nome"] or camp["status"] not in ("ENABLED", "PAUSED"):
             raise ValueError("Identidade ou status do Google divergente")

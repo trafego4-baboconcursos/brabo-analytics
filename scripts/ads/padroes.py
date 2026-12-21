@@ -66,6 +66,9 @@ META_CBO_MINIMO = 24.00
 
 # --------------------------------------------------------------------------- Google Ads
 GOOGLE_API_VERSAO = "v23"  # v22 desligada pelo Google em out/26
+# Anúncio (VIDEO_RESPONSIVE_AD) dentro de campanha VIDEO só aceita mutação a partir da v24 (GADS-1).
+# Testado com validateOnly em 21/12/26: v23 devolve MUTATE_NOT_ALLOWED, v26 passa.
+GOOGLE_API_VERSAO_ANUNCIO_VIDEO = "v26"
 GOOGLE_MCC = "9335944411"          # login-customer-id e login_account da Data Manager
 GOOGLE_CONTAS = {
     "lancamentos": "6482320788",   # Mateus (INSS) + Ivan (TJ-SP) — tag AW-828953349

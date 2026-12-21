@@ -171,7 +171,7 @@ def test_concorrencia_entre_previa_e_post(capsys):
 def test_google_compartilhado_bloqueia_meta():
     m, _ = meta_fake()
     g = Google.__new__(Google)
-    g._nao_video = Mock(return_value={"campaign":{"name":"102","status":"ENABLED"},
+    g._campanha = Mock(return_value={"campaign":{"name":"102","status":"ENABLED"},
                                      "campaignBudget":{"explicitlyShared":True}})
     p = lote()
     p["campanhas"][1].update(plataforma="google", conta="1")
@@ -215,7 +215,7 @@ def test_reconstrucao_origem_divergente():
 def test_google_previa_e_releitura(capsys):
     g = Google.__new__(Google)
     budget = dict(amountMicros="100000000",resourceName="customers/1/campaignBudgets/2")
-    g._nao_video = Mock(return_value={"campaign":{"name":"102","status":"ENABLED"},
+    g._campanha = Mock(return_value={"campaign":{"name":"102","status":"ENABLED"},
                                     "campaignBudget":budget})
     def gravar(conta,recurso,ops):
         budget.update(ops[0]["update"])
@@ -226,7 +226,39 @@ def test_google_previa_e_releitura(capsys):
     chave = capsys.readouterr().out.split()[-1]
     verba.executar(p,None,g,chave)
     assert budget["amountMicros"] == "80000000"
-    assert g._nao_video.call_count == 4
+    assert g._campanha.call_count == 4
+
+
+def test_google_verba_de_campanha_video_passa(capsys):
+    """GADS-1: o orçamento de campanha VIDEO aceita mutação (recurso separado da campanha)."""
+    g = Google.__new__(Google)
+    budget = dict(amountMicros="100000000",resourceName="customers/1/campaignBudgets/2")
+    g._campanha = Mock(return_value={"campaign":{"name":"102","status":"ENABLED","advertisingChannelType":"VIDEO"},
+                                     "campaignBudget":budget})
+    g._mutar = Mock(side_effect=lambda conta,recurso,ops: budget.update(ops[0]["update"]))
+    p = {"campanhas":[dict(id="102",nome="102",conta="1",plataforma="google",valor_atual=100,valor=80)],
+         "total_aprovado":80}
+    verba.executar(deepcopy(p),None,g)
+    verba.executar(p,None,g,capsys.readouterr().out.split()[-1])
+    assert budget["amountMicros"] == "80000000"
+
+
+def test_google_video_campanha_e_grupo_seguem_manuais(monkeypatch):
+    from scripts.ads.google import ManualObrigatorio
+    from scripts.ads import padroes as P
+    g = Google.__new__(Google)
+    g._campanha = Mock(return_value={"campaign":{"name":"v","advertisingChannelType":"VIDEO"}})
+    for chamada in (lambda: g.definir_status("1","9","PAUSED"), lambda: g.definir_fim("1","9","2027-01-15"),
+                    lambda: g.mutar_anuncios_video("1","9","adGroups",[])):
+        with pytest.raises(ManualObrigatorio):
+            chamada()
+    versoes = []
+    monkeypatch.setattr(Google, "_mutar", lambda self,*a,**k: versoes.append(self.versao) or [])
+    g.mutar_anuncios_video("1","9","adGroupAds",[{"update":{}}],validar=True)
+    assert versoes == [P.GOOGLE_API_VERSAO_ANUNCIO_VIDEO]
+    g._campanha = Mock(return_value={"campaign":{"name":"dg","advertisingChannelType":"DEMAND_GEN"}})
+    with pytest.raises(ValueError, match="não é VIDEO"):
+        g.mutar_anuncios_video("1","9","adGroupAds",[])
 
 
 def plano_imagem():

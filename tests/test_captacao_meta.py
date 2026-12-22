@@ -172,3 +172,78 @@ def test_reels():
     p["campanha"] = p["campanha"].replace("[principal]", "[reels]")
     _, _, grupos, _, _ = e.montar(api, p)
     assert all(g["targeting"]["facebook_positions"] == ["story", "facebook_reels"] for g in grupos.values())
+
+
+def plano_frio():
+    p, api, objetos = piloto()
+    p["campanha"] = p["campanha"].replace("[quente]", "[frio]")
+    p["conjuntos"] = [dict(p["conjuntos"][0], conjunto=nome, incluir=[],
+                           interesse={"id": "6003270811593", "name": "Ensino superior (educação)"},
+                           advantage_audience=i)
+                      for i, nome in enumerate(("08 - Ensino superior", "08 - Advantage+ ativado"))]
+    return p, api, objetos
+
+
+@pytest.mark.parametrize("tipo,pos,fb,ig", [
+    ("principal", "feed_story", ["feed", "story"], ["stream", "story"]),
+    ("potencial", "feed_story", ["feed", "story"], ["stream", "story"]),
+    ("carrossel", "feed", ["feed"], ["stream"]),
+    ("reels", "reels", ["story", "facebook_reels"], ["story", "reels"]),
+])
+def test_frio_retomar_interesse_advantage(tipo, pos, fb, ig, capsys):
+    p, api, objetos = plano_frio()
+    p["campanha"] = p["campanha"].replace("[principal]", f"[{tipo}]")
+    p["posicionamento"] = pos
+    api.listar.return_value.extend(dict(id=str(i), name=f"Semelhante (BR, {i-99}%) - Alunos INSS",
+                                        approximate_count_lower_bound=500000) for i in (100, 101))
+    inicial = dict(p, conjuntos=piloto()[0]["conjuntos"][:2])
+    e.executar(api, inicial)
+    cid, _ = e.executar(api, inicial, confirmar=capsys.readouterr().out.split()[-1])
+    antigos = deepcopy(objetos)
+    api._enviar.reset_mock()
+    e.executar(api, p, cid)
+    api._enviar.assert_not_called()
+    chave = capsys.readouterr().out.split()[-1]
+    _, ids = e.executar(api, p, cid, confirmar=chave)
+    assert all(objetos[k] == v for k, v in antigos.items())
+    for i, item in enumerate(p["conjuntos"]):
+        grupo = objetos[ids[item["conjunto"]]]
+        assert grupo["status"] == "PAUSED" and "daily_budget" not in grupo
+        alvo = grupo["targeting"]
+        assert alvo["facebook_positions"] == fb and alvo["instagram_positions"] == ig
+        assert alvo["targeting_automation"] == {"advantage_audience": i}
+        assert alvo["flexible_spec"] == [{"interests": [item["interesse"]]}]
+        assert alvo["age_max"] == (65 if i else 55)
+        assert alvo.get("age_range") == ([25, 55] if i else None)
+        assert not alvo.pop("custom_audiences")
+        if not i:
+            alvo["targeting_relaxation_types"] = {"lookalike": 0, "custom_audience": 0}
+    api._enviar.reset_mock()
+    e.executar(api, p, cid)
+    api._enviar.assert_not_called()
+    api._criar_anuncio_pausado.assert_not_called()
+    objetos[ids[item["conjunto"]]]["targeting"]["flexible_spec"][0]["interests"][0]["id"] = "12"
+    with pytest.raises(ValueError, match="flexible_spec"):
+        e.executar(api, p, cid)
+
+
+@pytest.mark.parametrize("mudanca", [
+    {"incluir": ["123"]}, {"excluir": ["99"]}, {"advantage_audience": 1},
+    {"advantage_audience": True}, {"advantage_audience": 2},
+    {"interesse": {"id": "erro", "name": "Teste"}}, {"flexible_spec": []},
+])
+def test_frio_rejeita_plano_invalido(mudanca):
+    p, api, _ = plano_frio()
+    p["conjuntos"][0].update(mudanca)
+    with pytest.raises(ValueError):
+        e.executar(api, p)
+    api._enviar.assert_not_called()
+
+
+def test_frio_interesse_renomeado_nao_duplica(capsys):
+    p, api, _ = plano_frio()
+    e.executar(api, p)
+    cid, _ = e.executar(api, p, confirmar=capsys.readouterr().out.split()[-1])
+    p["conjuntos"][0]["conjunto"] = "Outro nome"
+    with pytest.raises(ValueError, match="Interesse já"):
+        e.executar(api, p, cid)

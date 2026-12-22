@@ -27,7 +27,9 @@ def montar(api, p):
            "Confira campanha de cadastro, etapa, lançamento e datas")
     exigir(p["categoria_especial"] == "nenhuma" and p["orcamento_ref"].strip(), "Confira categoria e orçamento")
     reels = p["posicionamento"] == "reels"
-    exigir(p["posicionamento"] in ("feed_story", "reels") and reels == ("[reels]" in nome.lower()),
+    feed = p["posicionamento"] == "feed"
+    exigir(p["posicionamento"] in ("feed_story", "reels", "feed", "feed_story_reels") and reels == ("[reels]" in nome.lower())
+           and (not feed or "[carrossel]" in nome.lower()),
            "Posicionamento divergente")
     exigir(p["modo"] in ("CBO", "ABO") and isinstance(p["conjuntos"], list) and p["conjuntos"],
            "Informe modo e conjuntos")
@@ -45,8 +47,11 @@ def montar(api, p):
         campanha["is_adset_budget_sharing_enabled"] = False
 
     grupos = {}
+    interesses = set()
     for g in p["conjuntos"]:
         permitidos = {"conjunto", "publico_ref", "incluir", "excluir"}
+        if "interesse" in g:
+            permitidos.update(("interesse", "advantage_audience"))
         if not cbo:
             permitidos.update(("diaria", "diaria_plano"))
         exigir(set(g) == permitidos, "Confira os campos do conjunto e o nível da verba")
@@ -57,7 +62,26 @@ def montar(api, p):
         exigir(len({identificador(i) for i in inc + exc}) == len(inc + exc), "Sobreposição de públicos")
         exigir(inc or "[frio]" in nome.casefold(), "Confira a inclusão do público")
         alvo = targeting_padrao(inc, exc, sao_paulo=expert == "ivan", reels=reels)
-        if not reels:
+        if "interesse" in g:
+            interesse, adv = g["interesse"], g["advantage_audience"]
+            exigir("[frio]" in nome.casefold() and not inc, "Interesse exige Frio sem inclusões personalizadas")
+            exigir(isinstance(interesse, dict) and set(interesse) == {"id", "name"}
+                   and isinstance(interesse["name"], str) and interesse["name"].strip()
+                   and type(adv) is int and adv in (0, 1), "Confira interesse e advantage_audience (0 ou 1)")
+            par = (identificador(interesse["id"]), adv)
+            exigir(par not in interesses, "Interesse repetido com o mesmo Advantage+")
+            interesses.add(par)
+            alvo["flexible_spec"] = [{"interests": [dict(interesse)]}]
+            alvo["targeting_automation"] = {"advantage_audience": adv}
+            if adv:
+                # A Meta devolve a faixa sugerida separada do limite de idade.
+                alvo.update(age_range=[alvo["age_min"], alvo["age_max"]], age_max=65)
+        if feed or p["posicionamento"] == "feed_story_reels":
+            alvo.update(P.POSICOES_FEED)
+            if not feed:
+                for campo in ("facebook_positions", "instagram_positions"):
+                    alvo[campo] = P.POSICOES_FEED[campo] + P.POSICOES_REELS[campo]
+        elif not reels:
             alvo.update(publisher_platforms=["facebook", "instagram"],
                         facebook_positions=["feed", "story"], instagram_positions=["stream", "story"])
         grupo = dict(name=chave, status="PAUSED", start_time=inicio.isoformat(), end_time=fim.isoformat(),

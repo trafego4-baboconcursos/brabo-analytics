@@ -165,6 +165,12 @@ def separar_preservados(reais, grupos):
     indexar([*grupos.values(), *(g for g in reais if g["name"] not in grupos)])
     preservados = {}
     novos = {str(a["id"]) for g in grupos.values() for a in g["targeting"]["custom_audiences"]}
+    def interesses(alvo):
+        adv = alvo.get("targeting_automation", {}).get("advantage_audience", 0)
+        return {(str(i["id"]), adv) for bloco in alvo.get("flexible_spec", [])
+                for i in bloco.get("interests", [])}
+
+    planejados = {par for g in grupos.values() for par in interesses(g["targeting"])}
     for g in reais:
         if g["name"] in grupos:
             exigir(g["status"] == "PAUSED", "Informe no plano somente conjuntos novos ou incompletos pausados")
@@ -172,6 +178,8 @@ def separar_preservados(reais, grupos):
         exigir(g["status"] in ("ACTIVE", "PAUSED"), "Estado inesperado no conjunto existente")
         usados = {str(a["id"]) for a in g["targeting"].get("custom_audiences", [])}
         exigir(not novos.intersection(usados), "Público já incluído em conjunto existente")
+        if planejados:
+            exigir(planejados.isdisjoint(interesses(g["targeting"])), "Interesse já incluído em conjunto existente")
         # A prévia deve expirar também se alguém alterar exclusões ou outro filtro.
         alvo = dict(g["targeting"])
         for campo in ("custom_audiences", "excluded_custom_audiences"):
@@ -228,6 +236,7 @@ def inventario(api, p, arquivo=None):
            and c["name"] == p["nome_origem"] and f'[{p["lancamento"]}]' in c["name"],
            "Confira conta, campanha e lançamento da origem")
     grupos, biblioteca, referencias, revisao = [], {}, {}, []
+    segmentacoes = {}
     conjuntos = api.adsets(cid, campos=GRUPO)
     for g in conjuntos:
         exigir(g["campaign_id"] == cid and "act_"+g["account_id"] == p["conta"], "Conjunto fora da origem")
@@ -250,9 +259,21 @@ def inventario(api, p, arquivo=None):
             itens.append(ref)
             revisao.append(dict(id=ref, status=ad["status"], efetivo=ad["effective_status"]))
         alvo = g["targeting"]
+        # Não transforme um interesse sem custom_audiences em público aberto.
+        segmentacoes[g["id"]] = {k: v for k, v in alvo.items()
+                                 if k not in ("custom_audiences", "excluded_custom_audiences")}
         grupo = dict(conjunto=g["name"], origem_id=g["id"], anuncios=itens, publico_ref="",
                      incluir=[a["id"] for a in alvo.get("custom_audiences", [])],
                      excluir=[a["id"] for a in alvo.get("excluded_custom_audiences", [])])
+        if alvo.get("flexible_spec"):
+            blocos = alvo["flexible_spec"]
+            if len(blocos) == 1 and set(blocos[0]) == {"interests"} and len(blocos[0]["interests"]) == 1:
+                grupo["interesse"] = blocos[0]["interests"][0]
+            else:
+                grupo["flexible_spec"] = blocos
+        adv = alvo.get("targeting_automation", {}).get("advantage_audience", 0)
+        if adv or "interesse" in grupo:
+            grupo["advantage_audience"] = adv
         if int(g.get("daily_budget") or 0):
             grupo["diaria"] = int(g["daily_budget"])/100
         grupos.append(grupo)
@@ -266,7 +287,7 @@ def inventario(api, p, arquivo=None):
     return dict(origem=cid, nome_origem=c["name"], objetivo_origem=c["objective"], modo=modo,
                 total_diario=total/100,
                 conta=p["conta"], lancamento=p["lancamento"], conjuntos=grupos,
-                biblioteca=biblioteca, referencias=referencias, estados=revisao,
+                biblioteca=biblioteca, referencias=referencias, estados=revisao, segmentacoes=segmentacoes,
                 faltam=sorted(esperados-existentes), fora_do_mapa=sorted(existentes-esperados) if arquivo else [])
 
 
@@ -327,6 +348,9 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
     for nome, ads in planos.items():
         faltam = [n for n in ads if n not in feitos.get(nome, {})]
         alvo = grupos[nome]["targeting"]
+        if "flexible_spec" in alvo:
+            print("Interesse", alvo["flexible_spec"], "Advantage+", alvo["targeting_automation"]["advantage_audience"],
+                  "Idade", alvo["age_min"], alvo["age_max"], "Faixa sugerida", alvo.get("age_range"))
         print("Público", [a["id"] for a in alvo["custom_audiences"]],
               "Exclusões", [a["id"] for a in alvo["excluded_custom_audiences"]])
         if vazio:

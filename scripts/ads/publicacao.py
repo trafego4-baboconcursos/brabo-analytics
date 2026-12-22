@@ -166,6 +166,9 @@ def validar_criativo(p, cr, expert, *, existente=False, validar_posicionamentos=
 
 
 def conferir_alvo(real, esperado):
+    for campo in ("flexible_spec", "age_range"):
+        if campo in esperado:
+            exigir(real.get(campo) == esperado[campo], f"Segmentação divergente em {campo}")
     for campo in ("custom_audiences", "excluded_custom_audiences"):
         exigir(sorted(a["id"] for a in real.get(campo, [])) == sorted(a["id"] for a in esperado[campo]),
                "Audiências divergentes")
@@ -183,6 +186,8 @@ def conferir_alvo(real, esperado):
     padroes = ({"lookalike": 1, "custom_audience": 0}, {"lookalike": 0, "custom_audience": 1})
     extras = set(real) - set(esperado) - ({"targeting_relaxation_types"} if real.get("targeting_relaxation_types") in padroes
                                           and esperado["custom_audiences"] else set())
+    if esperado.get("flexible_spec") and real.get("targeting_relaxation_types") == {"lookalike": 0, "custom_audience": 0}:
+        extras.discard("targeting_relaxation_types")
     exigir(not extras, "Há segmentação adicional não aprovada")
 
 

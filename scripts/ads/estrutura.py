@@ -1,4 +1,4 @@
-"""Reconstrução pausada da pré-qualificação Meta, após a revisão do piloto."""
+"""Estrutura Meta pausada de pré-qualificação ou captação sem anúncios."""
 import argparse
 from datetime import datetime
 import json
@@ -10,7 +10,7 @@ from scripts.ads import publicacao as pub
 from scripts.ads.publicacao import exigir, identificador, horario, assinatura, centavos, P
 
 CAMPOS = pub.CAMPOS + ",lifetime_budget"
-GRUPO = pub.CONJUNTO + ",lifetime_budget"
+GRUPO = pub.CONJUNTO + ",lifetime_budget,attribution_spec"
 
 
 def indexar(itens):
@@ -59,7 +59,7 @@ def conferir_campanha(real, camp, conta, cid):
 def conferir_grupo(real, grupo, conta, cid):
     identificador(real["id"])
     exigir(real["campaign_id"] == cid and "act_"+real["account_id"] == conta
-           and not int(real.get("lifetime_budget") or 0)
+           and int(real.get("lifetime_budget") or 0) == int(grupo.get("lifetime_budget") or 0)
            and int(real.get("daily_budget") or 0) == int(grupo.get("daily_budget", 0)),
            "Vínculo ou verba do conjunto divergente")
     for campo in ("name", "status", "billing_event", "destination_type", "optimization_goal"):
@@ -69,6 +69,8 @@ def conferir_grupo(real, grupo, conta, cid):
            == (grupo.get("promoted_object") or {}) , "Conjunto divergente em promoted_object")
     for campo in ("start_time", "end_time"):
         exigir(horario(real[campo]) == horario(grupo[campo]), "Janela divergente")
+    if "attribution_spec" in grupo:
+        exigir(real.get("attribution_spec") == grupo["attribution_spec"], "Atribuição divergente")
     pub.conferir_alvo(real["targeting"], grupo["targeting"])
 
 
@@ -102,6 +104,16 @@ def origem(api, p, parcial=False):
 
 def montar(api, p):
     p = {"modo": "CBO", **p}
+    if p.get("formato") in ("remarketing_trafego", "live_instagram"):
+        from scripts.ads import remarketing
+        resultado = remarketing.montar(api, p)
+        indexar(resultado[2].values())
+        return resultado
+    if p.get("formato") == "captacao_sem_anuncios":
+        from scripts.ads import captacao
+        resultado = captacao.montar(api, p)
+        indexar(resultado[2].values())
+        return resultado
     exigir(p["modo"] in ("CBO", "ABO") and p["conjuntos"], "Informe modo e conjuntos")
     exigir(p.get("revisao_piloto", "").strip(), "Revise o piloto antes de replicar")
     exigir(not ({"status", "ativar", "daily_budget", "lifetime_budget"} & p.keys()), "Somente criação pausada")
@@ -128,7 +140,7 @@ def montar(api, p):
         for ref in g["anuncios"]:
             a = p["biblioteca"][ref]
             exigir(not set(a) - {"anuncio", "creative_id", "url", "usa_comentarios", "post_testado",
-                                 "teste_entrega", "historico_revisao", "fonte_revisao", "evidencia_correcao", "revisao_criativo", "reprovacao_resolvida", "cta_validado"},
+                                 "video_posicionamentos", "imagem_posicionamentos", "teste_entrega", "historico_revisao", "fonte_revisao", "evidencia_correcao", "revisao_criativo", "reprovacao_resolvida", "cta_validado"},
                    "Campo inesperado na peça")
             exigir(all(k in a for k in ("historico_revisao", "fonte_revisao", "revisao_criativo")),
                    "Informe revisão e histórico individualmente")
@@ -139,7 +151,7 @@ def montar(api, p):
             crid = identificador(a["creative_id"])
             if crid not in pecas:
                 pecas[crid] = api.get(crid, fields=pub.CRIATIVO)
-            pub.validar_criativo(item, pecas[crid], expert)
+            pub.validar_criativo(item, pecas[crid], expert, api=api)
             exigir(a["anuncio"] not in planos[nome] and all(x["creative_id"] != crid for x in planos[nome].values()),
                    "Anúncio ou criativo duplicado")
             planos[nome][a["anuncio"]] = item
@@ -260,10 +272,24 @@ def capacidade(p, quantidade):
     exigir(uso + quantidade <= limite, "Projeção excede o limite informado da Página")
 
 
+def validar(api, caminho, dados):
+    resposta = api._enviar(caminho, execution_options=["validate_only"], **dados)
+    exigir(resposta.get("success") is True and "id" not in resposta, "Validação inconclusiva. Reconcilie os IDs")
+
+
 def executar(api, p, cid=None, confirmar=None, arquivo=None):
     p = {"modo": "CBO", **p}
     expert, camp, grupos, planos, pecas = montar(api, p)
     preservados = None
+    vitalicio = p.get("formato") in ("remarketing_trafego", "live_instagram")
+    vazio = vitalicio or p.get("formato") == "captacao_sem_anuncios"
+    if vazio:
+        exigir(not arquivo, "Não use mapa de anúncios com estrutura vazia")
+        if vitalicio:
+            print("OUTCOME_TRAFFIC, zero anúncios", p["formato"], len(grupos), "conjuntos")
+        else:
+            print("OUTCOME_LEADS, zero anúncios, pixel", P.META_EXPERTS[expert]["pixel_id"],
+                  "LEAD no site", p["posicionamento"], len(grupos), "conjuntos")
     if cid and p["modo"] == "CBO":
         atual = api.get(identificador(cid), fields=CAMPOS)
         if atual["status"] == "ACTIVE":
@@ -275,15 +301,17 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
     ids, feitos = situacao(api, p, camp, grupos, planos, cid, preservados)
     previstos = codigos("\n".join(n for ads in planos.values() for n in ads))
     referencia = mapa(arquivo)
-    capacidade(p, sum(map(len, planos.values())))
+    if not vazio:
+        capacidade(p, sum(map(len, planos.values())))
     exigir(horario(p["fim"]) > datetime.now(pub.BR), "Janela encerrada")
     if len(ids) < len(grupos):
         exigir(horario(p["inicio"]) > datetime.now(pub.BR), "Agende o início dos novos conjuntos")
     if fonte:
         print("Origem", p["origem"], p["nome_origem"], p["objetivo_origem"], "Destino", camp["objective"])
-    print("Novos itens PAUSED", p["conta"], camp["name"], cid or "nova", p["modo"], p["total_diario"], "por dia",
+    print("Novos itens PAUSED", p["conta"], camp["name"], cid or "nova", p["modo"],
+          p["total_vitalicio"] if vitalicio else p["total_diario"], "total" if vitalicio else "por dia",
           p["inicio"], p["fim"], p["orcamento_ref"])
-    for ref in sorted({r for g in p["conjuntos"] for r in g["anuncios"]}):
+    for ref in sorted({r for g in p["conjuntos"] for r in g.get("anuncios", [])}):
         a = p["biblioteca"][ref]
         print(ref, a["anuncio"], a["creative_id"], a.get("url") or a["post_testado"])
     for nome, ads in planos.items():
@@ -291,12 +319,15 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
         alvo = grupos[nome]["targeting"]
         print("Público", [a["id"] for a in alvo["custom_audiences"]],
               "Exclusões", [a["id"] for a in alvo["excluded_custom_audiences"]])
+        if vazio:
+            print(nome, ids.get(nome, "novo"), "centavos", grupos[nome].get("lifetime_budget" if vitalicio else "daily_budget", "CBO"), "sem anúncios")
+            continue
         print(nome, ids.get(nome, "novo"), "centavos", grupos[nome].get("daily_budget", "CBO"),
               "pendentes", len(faltam), "de", len(ads), " ".join(sorted(codigos("\n".join(faltam)))))
     if referencia:
         print("Só no mapa", sorted(referencia-previstos), "Só no plano", sorted(previstos-referencia))
         exigir(referencia == previstos, "Reconcilie o mapa antes da execução")
-    if all(len(feitos.get(n, {})) == len(ads) for n, ads in planos.items()):
+    if set(ids) == set(grupos) and all(len(feitos.get(n, {})) == len(ads) for n, ads in planos.items()):
         print("Completo. Nenhuma escrita.")
         return
     chave = assinatura(["estrutura-v2", preservados, p, fonte, camp, grupos, estavel(pecas), cid, ids, feitos, sorted(referencia)])
@@ -308,6 +339,8 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
     exigir(origem(api, p, parcial=preservados is not None) == fonte and situacao(api, p, camp, grupos, planos, cid, preservados) == (ids, feitos),
            "Base alterada")
     if not cid:
+        if vazio:
+            validar(api, conta+"/campaigns", camp)
         cid = identificador(api._enviar(conta+"/campaigns", **camp)["id"])
         print("Campanha", cid, flush=True)
     for nome, grupo in grupos.items():
@@ -318,10 +351,14 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
             conferir_grupo(existente, grupos[existente["name"]], conta, cid)
         if nome not in ids:
             exigir(horario(p["inicio"]) > datetime.now(pub.BR), "Início vencido durante a operação")
+            if vazio:
+                validar(api, conta+"/adsets", dict(grupo, campaign_id=cid))
             sid = identificador(api._enviar(conta+"/adsets", campaign_id=cid, **grupo)["id"])
             print("Conjunto", sid, nome, flush=True)
             ids[nome], feitos[nome] = sid, {}
         sid = ids[nome]
+        if vazio:
+            conferir_grupo(api.get(sid, fields=GRUPO), grupo, conta, cid)
         for anuncio, item in planos[nome].items():
             if anuncio in feitos[nome]:
                 continue
@@ -338,6 +375,8 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
             feitos[nome][anuncio] = aid
     exigir(situacao(api, p, camp, grupos, planos, cid, preservados) == (ids, feitos), "Reconcilie IDs")
     print("Conferido", cid, len(ids), "conjuntos", sum(map(len, feitos.values())), "anúncios pausados")
+    if vazio:
+        return cid, ids
 
 
 def main():

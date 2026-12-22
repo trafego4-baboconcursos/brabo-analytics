@@ -133,6 +133,9 @@ def ativar_anuncio(api, p, confirmar=None):
 
 
 def executar(api, p, confirmar=None):
+    if p["acao"] in ("garantir_pixel", "definir_fim", "publico_site"):
+        from scripts.ads.ajustes_meta import executar_ajuste
+        return executar_ajuste(api, p, confirmar)
     if p["acao"] == "ativar":
         return ativar_anuncio(api, p, confirmar)
     if p["acao"] == "historico":

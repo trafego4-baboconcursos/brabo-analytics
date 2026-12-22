@@ -683,6 +683,8 @@ Checar isso primeiro economiza o diagnóstico inteiro. Sinais de apoio, todos ef
 
 ## Operação de ads — `scripts/ads/` (2026-09-29)
 
+- Facebook (Meta) · A seção Formatos por posicionamento de `metodologias/OPERACAO_ADS.md` no Brain detalha os pares de imagem e vídeo, ThruPlay, carrossel por cartão, manutenção de pixel e prazo, público por URL e criação pausada de aulas, replay e live. PBC e PBB usam a identidade do Felipe com o lançamento original. O comando `brabo auditar-capacidades --testar-meta` executa testes locais com chamadas simuladas.
+
 Cada operação nas plataformas (trocar público, verba, data de fim, status, subir lista) era refeita num script temporário que sumia no fim da conversa — e os erros se repetiam (helper que engolia HTTP 4xx e devolvia vazio, dict sem `json.dumps` no payload do Meta, pixel faltando em anúncio replicado, lista do Google com duração 0). Virou um pacote no repositório:
 
 - Para conferir uma referência e montar estruturas de pré-qualificação Meta com vários conjuntos, consulte `python -m scripts.ads.estrutura --help` e o exemplo em metodologias/OPERACAO_ADS.md do Brain. O inventário lê anúncios ativos e pausados, agrupa textos, links e títulos por ID de criativo e deixa os aceites em branco. A comparação usa códigos AD da campanha inteira em um ramo OPML ou texto, sem inferir posicionamento. O plano usa criativos existentes e conjuntos com público, exclusões e orçamento explícitos. A retomada por ID só completa itens ausentes em estrutura pausada compatível. A soma ABO precisa fechar no total aprovado e o CBO é enviado só na campanha. Operação parcial exige nova conferência.

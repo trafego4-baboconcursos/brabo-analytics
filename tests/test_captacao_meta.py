@@ -1,0 +1,146 @@
+from copy import deepcopy
+from datetime import datetime, timedelta
+from unittest.mock import Mock
+
+import pytest
+
+from scripts.ads import estrutura as e
+
+
+def piloto(modo="CBO"):
+    api = Mock()
+    objetos = {}
+    inicio = datetime.now(e.pub.BR) + timedelta(days=2)
+    conta = e.P.META_EXPERTS["mateus"]["conta"]
+    alunos = e.P.ALUNOS_POR_PRODUTO["PI"]["meta"]
+    grupos = [dict(conjunto=f"{i:02} - envolvimento", incluir=[str(i + 100)], excluir=[alunos, "99"],
+                   publico_ref="plano") for i in range(7)]
+    p = dict(formato="captacao_sem_anuncios", conta=conta, lancamento="PI-JAN-27",
+             campanha="[MA][cadastro][captação][quente][principal][PI-JAN-27]" + inicio.strftime("[%d.%m.%y]"),
+             inicio=inicio.isoformat(), fim=(inicio + timedelta(days=15)).isoformat(),
+             total_diario=700, total_plano=700, modo=modo, categoria_especial="nenhuma",
+             posicionamento="feed_story", orcamento_ref="plano", conjuntos=grupos)
+    if modo == "ABO":
+        p["autorizacao_abo"] = "plano"
+        for g in grupos:
+            g.update(diaria=100, diaria_plano=100)
+    api.listar.return_value = [dict(id="99", name="[SITE] Cadastrados [PI-JAN-27]")]
+    api.get.side_effect = lambda chave, **kw: deepcopy(objetos[chave])
+    api.campanhas.side_effect = lambda *a: [o for o in objetos.values() if "objective" in o]
+    api.adsets.side_effect = lambda cid, **kw: [o for o in objetos.values() if o.get("campaign_id") == cid]
+    api.anuncios.return_value = []
+
+    def enviar(path, **payload):
+        assert path in (conta+"/campaigns", conta+"/adsets")
+        assert payload["status"] == "PAUSED"
+        if "execution_options" in payload:
+            assert payload["execution_options"] == ["validate_only"]
+            return {"success": True}
+        chave = str(1 + len(objetos))
+        objetos[chave] = dict(deepcopy(payload), id=chave, account_id=conta[4:])
+        return {"id": chave}
+
+    api._enviar.side_effect = enviar
+    return p, api, objetos
+
+
+@pytest.mark.parametrize("modo", ["CBO", "ABO"])
+def test_estrutura_vazia(modo, capsys):
+    p, api, objetos = piloto(modo)
+    e.executar(api, p)
+    api._enviar.assert_not_called()
+    chave = capsys.readouterr().out.split()[-1]
+    e.executar(api, p, confirmar=chave)
+    assert len(objetos) == 8 and objetos["1"]["objective"] == "OUTCOME_LEADS"
+    assert ("daily_budget" in objetos["1"]) == (modo == "CBO")
+    assert sum(int(x.get("daily_budget", 0)) for x in objetos.values()) == 70000
+    assert api._enviar.call_count == 16
+    api._criar_anuncio_pausado.assert_not_called()
+    for g in api.adsets("1"):
+        assert g["targeting"]["facebook_positions"] == ["feed", "story"]
+        assert g["promoted_object"] == dict(pixel_id=e.P.META_EXPERTS["mateus"]["pixel_id"], custom_event_type="LEAD")
+        assert g["optimization_goal"] == "OFFSITE_CONVERSIONS"
+    with pytest.raises(ValueError, match="existe"):
+        e.executar(api, p)
+    api._enviar.reset_mock()
+    e.executar(api, p, cid="1")
+    api._enviar.assert_not_called()
+
+
+def test_retomada_sem_duplicar(capsys):
+    p, api, objetos = piloto()
+    e.executar(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    enviar = api._enviar.side_effect
+
+    def interromper(*a, **kw):
+        resposta = enviar(*a, **kw)
+        if len(objetos) == 4:
+            raise TimeoutError
+        return resposta
+
+    api._enviar.side_effect = interromper
+    with pytest.raises(TimeoutError):
+        e.executar(api, p, confirmar=chave)
+    assert len(objetos) == 4
+    api._enviar.side_effect = enviar
+    e.executar(api, p, cid="1")
+    nova = capsys.readouterr().out.split()[-1]
+    assert nova != chave
+    e.executar(api, p, cid="1", confirmar=nova)
+    assert len(objetos) == 8
+
+
+@pytest.mark.parametrize("erro", ["pixel", "conta", "verba", "status", "anuncios", "alunos", "assinatura", "validacao"])
+def test_bloqueios(erro, capsys):
+    p, api, objetos = piloto()
+    e.executar(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    if erro == "pixel":
+        p["pixel_id"] = "1"
+    elif erro == "conta":
+        p["conta"] = "act_1"
+    elif erro == "verba":
+        p["total_diario"] = 900
+    elif erro == "status":
+        p["status"] = "ACTIVE"
+    elif erro == "anuncios":
+        p["conjuntos"][0]["anuncios"] = ["teste"]
+    elif erro == "alunos":
+        p["conjuntos"][0]["excluir"] = ["99"]
+    elif erro == "assinatura":
+        p["conjuntos"][0]["incluir"] = ["199"]
+    else:
+        api._enviar.side_effect = lambda *a, **kw: {"success": False}
+    with pytest.raises(ValueError):
+        e.executar(api, p, confirmar=chave)
+    assert not objetos
+    api._criar_anuncio_pausado.assert_not_called()
+
+
+def test_publicador_cli_sem_anuncios(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+    from scripts.ads import publicacao
+    p, api, objetos = piloto()
+    arquivo = tmp_path / "plano.json"
+    arquivo.write_text(json.dumps(p), encoding="utf8")
+    monkeypatch.setattr(publicacao, "Meta", lambda: api)
+    monkeypatch.setattr(sys, "argv", ["pub", str(arquivo)])
+    assert publicacao.main() == 0
+    chave = capsys.readouterr().out.split()[-1]
+    api._enviar.assert_not_called()
+    monkeypatch.setattr(sys, "argv", ["pub", str(arquivo), "--ativar-lote"])
+    assert publicacao.main() == 1
+    api._enviar.assert_not_called()
+    monkeypatch.setattr(sys, "argv", ["pub", str(arquivo), "--confirmar", chave])
+    assert publicacao.main() == 0
+    assert len(objetos) == 8
+
+
+def test_reels():
+    p, api, _ = piloto()
+    p["posicionamento"] = "reels"
+    p["campanha"] = p["campanha"].replace("[principal]", "[reels]")
+    _, _, grupos, _, _ = e.montar(api, p)
+    assert all(g["targeting"]["facebook_positions"] == ["story", "facebook_reels"] for g in grupos.values())

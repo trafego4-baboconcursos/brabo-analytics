@@ -371,6 +371,52 @@ def test_versao_preserva_ativos(capsys, cbo):
     api._enviar.assert_called_once()
 
 
+@pytest.mark.parametrize("erro", [None, "video", "url", "posicao"])
+def test_captacao_feed_story(capsys, erro):
+    from scripts.ads import versoes
+    p, api, docs = piloto(capsys)
+    docs.pop("33")
+    docs["11"].update(status="ACTIVE", objective="OUTCOME_LEADS")
+    docs["22"].update(status="ACTIVE", optimization_goal="OFFSITE_CONVERSIONS", destination_type="WEBSITE")
+    api.anuncios = lambda *args, **kwargs: []
+    p.pop("creative_id")
+    p.update(campanha_id="11", conjunto_id="22", video_posicionamentos=dict(
+        feed_id="501", story_id="502", texto="Texto", titulo="Título", cta="LEARN_MORE"))
+
+    def criar(conta, nome, expert, asset_feed_spec):
+        spec = deepcopy(asset_feed_spec)
+        spec["videos"].reverse()
+        assert spec["videos"][0]["video_id"] == "501"
+        assert spec["videos"][0]["adlabels"][0]["name"] == "midia_feed"
+        regra = spec["asset_customization_rules"][0]
+        assert regra["video_label"]["name"] == "midia_story"
+        assert regra["customization_spec"]["instagram_positions"] == ["story", "reels"]
+        if erro == "video":
+            spec["videos"][0]["video_id"] = "502"
+        if erro == "url":
+            spec["link_urls"][0]["website_url"] += "/outra"
+        if erro == "posicao":
+            regra["video_label"]["name"] = "midia_feed"
+        docs["88"]["object_story_spec"].pop("video_data")
+        docs["88"]["asset_feed_spec"] = spec
+        return "88"
+
+    api.criar_criativo = Mock(side_effect=criar)
+    lote = dict(anuncios=[p])
+    versoes.executar(api, lote)
+    chave = capsys.readouterr().out.split()[-1]
+    api.criar_criativo.assert_not_called()
+    if erro:
+        with pytest.raises(ValueError):
+            versoes.executar(api, lote, chave)
+        assert "33" not in docs
+    else:
+        versoes.executar(api, lote, chave)
+        assert docs["33"]["status"] == "PAUSED"
+        assert docs["11"]["status"] == docs["22"]["status"] == "ACTIVE"
+    api.criar_criativo.assert_called_once()
+
+
 def test_criativo_carrossel(capsys):
     from scripts.ads import versoes
     p = plano()

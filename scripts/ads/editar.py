@@ -20,7 +20,7 @@ def destino(url):
            and "utm_" not in u.query.lower() and not any(x.isspace() for x in url), "LP inválida ou com UTM")
 
 
-def alterar(cr, mudancas, indice=None):
+def alterar(cr, mudancas, indice=None, cartao=None):
     exigir(isinstance(mudancas, dict) and mudancas and set(mudancas) <= PERMITIDOS, "Campo não permitido")
     exigir(all(isinstance(v, str) and v.strip() for v in mudancas.values()), "Valor vazio")
     exigir(not {"image_hash", "video_id"} <= mudancas.keys(), "Escolha uma mídia")
@@ -45,6 +45,7 @@ def alterar(cr, mudancas, indice=None):
         novo["url_tags"] = mudancas["url_tags"]
     exigir(novo.get("url_tags") == P.UTM_META, "Corrija a UTM na mesma prévia")
     if af:
+        exigir(cartao is None, "Cartão exige carrossel")
         exigir(not spec.get("link_data") and not spec.get("video_data"), "Configuração mista exige revisão")
         campos = {"texto": ("bodies", "text"), "titulo": ("titles", "text"),
                   "url": ("link_urls", "website_url"), "image_hash": ("images", "hash"),
@@ -69,11 +70,19 @@ def alterar(cr, mudancas, indice=None):
         exigir(indice is None, "Índice só para mídia dinâmica")
         video = bool(spec.get("video_data"))
         dados = spec.get("video_data" if video else "link_data")
-        exigir(dados and not dados.get("child_attachments") and not (video and spec.get("link_data")),
-               "Use uma imagem ou vídeo simples ou asset_feed_spec")
+        exigir(dados and not (video and spec.get("link_data")), "Formato incompatível")
+        cards = dados.get("child_attachments") or []
+        if cartao is not None:
+            exigir(not video and type(cartao) is int and 0 <= cartao < len(cards), "Cartão inválido")
+            exigir(not ({"texto", "url_tags"} & mudancas.keys()), "Texto geral e UTM pertencem ao anúncio")
+            dados = cards[cartao]
+            exigir(not ("video_id" in mudancas and "image_hash" in dados), "Confira a miniatura do vídeo")
+        elif cards:
+            exigir(set(mudancas) <= {"texto", "url_tags"}, "Indique indice_cartao para editar um cartão")
+
         for k in ("image_hash", "video_id"):
             if k in mudancas:
-                exigir(k in dados and video == (k == "video_id"), "Mídia incompatível")
+                exigir(k in dados and (cartao is not None or video == (k == "video_id")), "Mídia incompatível")
                 dados[k] = mudancas[k]
                 if k == "image_hash":
                     dados.pop("picture", None)
@@ -143,13 +152,13 @@ def executar(api, p, confirmar=None):
     planos = []
     for item in itens:
         exigir(not set(item) - {"id", "nome", "campanha_id", "conjunto_id", "creative_id",
-                                "alterar", "indice_midia", "revisao_correcao"}, "Campo extra no item")
+                                "alterar", "indice_midia", "indice_cartao", "revisao_correcao"}, "Campo extra no item")
         base = ler(api, p, item)
         c, g, a, cr = base
         exigir(cr["id"] == identificador(item["creative_id"]), "Criativo de origem mudou")
         exigir(a["effective_status"] not in ("WITH_ISSUES", "DISAPPROVED") or item.get("revisao_correcao", "").strip(),
                "Confira a reprovação e registre a correção")
-        novo = alterar(cr, item["alterar"], item.get("indice_midia"))
+        novo = alterar(cr, item["alterar"], item.get("indice_midia"), item.get("indice_cartao"))
         planos.append((base, novo))
         print(c["name"], c["id"], g["name"], g["id"], a["name"], a["id"], a["status"],
               "criativo", cr["id"])

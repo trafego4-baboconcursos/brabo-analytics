@@ -5,9 +5,11 @@ from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 import re
 
 from scripts.ads import publicacao as pub
+from scripts.ads.meta import asset_feed_por_posicionamento
 from scripts.ads.publicacao import exigir, identificador, P, Meta, assinatura
 
 
@@ -23,7 +25,7 @@ def pub_estavel(obj):
 
 def contexto(p):
     codigo = p["lancamento"]
-    exigir(re.fullmatch(r"(PI|PES|PBB)-(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)-[0-9]{2}", codigo),
+    exigir(re.fullmatch(r"(PI|PES|PBB|PBC)-(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)-[0-9]{2}", codigo),
            "Lançamento inválido")
     expert = pub.EXPERTS[codigo.split("-")[0]]
     exigir(p["conta"] == P.META_EXPERTS[expert]["conta"], "Conta divergente")
@@ -45,38 +47,157 @@ def conferir_conteudo(esperado, real):
         exigir(real == esperado, "Conteúdo do criativo divergente")
 
 
-def modelo_peca(p):
+POSICOES = {"video_posicionamentos", "imagem_posicionamentos"}
+
+
+def midias_por_posicao(p, thruplay=False):
+    exigir(len(POSICOES & p.keys()) == 1, "Escolha vídeo ou imagem por posição")
+    video = "video_posicionamentos" in p
+    exigir(video or not thruplay, "ThruPlay exige vídeos")
+    v = p["video_posicionamentos" if video else "imagem_posicionamentos"]
+    exigir(isinstance(v, dict) and {"feed_id", "story_id", "texto", "titulo", "cta"} <= v.keys()
+           and not v.keys() - {"feed_id", "story_id", "texto", "titulo", "descricao", "cta"}
+           and all(isinstance(s, str) and s.strip() for k, s in v.items() if k != "descricao")
+           and isinstance(v.get("descricao", ""), str), "Confira os vídeos, texto, título e CTA")
+    exigir(re.fullmatch("[A-Z_]+", v["cta"]), "CTA inválido")
+    exigir(v["feed_id"] != v["story_id"], "Use mídias distintas para Feed e Story")
+    for chave in ("feed_id", "story_id"):
+        if video:
+            identificador(v[chave])
+        else:
+            exigir(re.fullmatch("[a-fA-F0-9]{32}", v[chave]), "Hash de imagem inválido")
+    return asset_feed_por_posicionamento("video" if video else "image", link=p["url"],
+                                         formato="SINGLE_VIDEO" if thruplay else "AUTOMATIC_FORMAT", **v)
+
+
+def evidencia_video(api, vid):
+    """Compara pixels da maior miniatura, sem guardar URLs assinadas no plano."""
+    import io
+    import requests
+    from PIL import Image
+
+    dados = api.get(identificador(vid), fields="id,length,format")
+    exigir(dados.get("id") == vid and dados.get("length") and dados.get("format"),
+           f"Sem evidência para o vídeo {vid}")
+    formato = max(dados["format"], key=lambda f: f["width"] * f["height"])
+    url = formato.get("picture", "")
+    u = urlsplit(url)
+    exigir(u.scheme == "https" and (u.hostname or "").endswith(".fbcdn.net")
+           and u.port in (None, 443) and not u.username and not u.password, "Miniatura indisponível")
+    with requests.get(url, timeout=15, stream=True, allow_redirects=False) as resp:
+        exigir(resp.status_code == 200, "Miniatura inacessível")
+        dados_img = resp.raw.read(8_000_001)
+    exigir(len(dados_img) <= 8_000_000, "Miniatura excede o limite")
+    with Image.open(io.BytesIO(dados_img)) as img:
+        exigir(img.size == (formato["width"], formato["height"]) and img.width * img.height <= 16_000_000,
+               "Dimensão da miniatura divergente")
+        return dados["length"], img.size, hashlib.sha256(img.convert("RGB").tobytes()).digest()
+
+
+def conferir_copias(api, esperado, real):
+    def por_rotulo(videos):
+        exigir(isinstance(videos, list) and len(videos) == 2 and
+               all(len(v.get("adlabels", [])) == 1 for v in videos), "Par de vídeos incompleto")
+        mapa = {v["adlabels"][0]["name"]: v for v in videos}
+        exigir(set(mapa) == {"midia_feed", "midia_story"} and
+               len({identificador(v["video_id"]) for v in videos}) == 2, "Rótulos ou vídeos duplicados")
+        return mapa
+
+    origens = por_rotulo(esperado["videos"])
+    recebidos = por_rotulo(real.get("videos"))
+    ids = {v["video_id"] for v in origens.values()}
+    for nome, item in origens.items():
+        origem, copia = item["video_id"], recebidos[nome]["video_id"]
+        if origem == copia:
+            continue
+        exigir(api is not None and copia not in ids, f"Vídeo divergente em {nome}")
+        exigir(evidencia_video(api, origem) == evidencia_video(api, copia),
+               f"Duração, dimensões ou miniatura divergentes em {nome} ({origem} e {copia})")
+        print("Cópia conferida por duração, dimensões e miniatura", nome, origem, copia)
+        item["video_id"] = copia
+
+
+def validar_peca(p, cr, expert, thruplay=False, api=None):
+    def conferir_feed(real):
+        exigir(isinstance(real, dict) and not real.get("images" if "video_posicionamentos" in p else "videos"), "Par de mídias ausente ou ambíguo")
+        # A API pode devolver as listas em outra ordem e acrescentar IDs aos rótulos.
+        def ordenar(obj):
+            if isinstance(obj, dict):
+                return {k: ordenar(v) for k, v in obj.items()}
+            if isinstance(obj, list):
+                def chave(item):
+                    if isinstance(item, dict):
+                        return str(item.get("video_id") or item.get("hash") or item.get("priority") or item.get("name"))
+                    return str(item)
+                return sorted(map(ordenar, obj), key=chave)
+            return obj
+        esperado = midias_por_posicao(p, thruplay)
+        if "videos" in esperado:
+            conferir_copias(api, esperado, real)
+        if "descriptions" not in esperado:
+            exigir(all(not d.get("text") for d in real.get("descriptions", [])), "Descrição inesperada")
+        esperado = ordenar(esperado)
+        atual = ordenar(real)
+        conferir_conteudo(esperado, atual)
+        for regra, recebida in zip(esperado["asset_customization_rules"], atual["asset_customization_rules"]):
+            exigir(regra["customization_spec"] == recebida["customization_spec"], "Posição adicional inesperada")
+
+    if p.get("formato") == "live_instagram":
+        link = (cr.get("object_story_spec") or {}).get("link_data") or {}
+        cta = link.get("call_to_action") or {}
+        valor = cta.get("value") or {}
+        app = urlsplit(valor.get("app_link", ""))
+        args = parse_qs(app.query)
+        usuario = (args.get("username") or [""])[0]
+        exigir(re.fullmatch(r"[a-zA-Z0-9_.]+", usuario) and args.get("userid") == [P.META_EXPERTS[expert]["instagram_user_id"]]
+               and app.scheme == "instagram" and app.netloc == "user" and args["username"] == [usuario]
+               and link.get("link") in (f"http://instagram.com/{usuario}/live", f"https://instagram.com/{usuario}/live")
+               and cta.get("type") == "WATCH_LIVE_VIDEO" and valor.get("app_destination") == "INSTAGRAM_LIVE_VIDEO"
+               and link.get("image_hash") and not link.get("child_attachments"), "Confira a identidade e o destino da live")
+    pub.validar_criativo(p, cr, expert, existente=True,
+                         validar_posicionamentos=conferir_feed if POSICOES & p.keys() else None)
+
+
+def modelo_peca(p, thruplay=False):
     expert = contexto(p)
     e = P.META_EXPERTS[expert]
-    spec = p["object_story_spec"]
-    exigir(set(spec) in ({"link_data"}, {"video_data"}) and p["usa_comentarios"] is False
+    dupla = bool(POSICOES & p.keys())
+    spec = p.get("object_story_spec", {})
+    exigir("asset_feed_spec" not in p and
+           (("object_story_spec" not in p and "imagem" not in p) if dupla else
+            set(spec) in ({"link_data"}, {"video_data"})) and p["usa_comentarios"] is False
            and p.get("url") and "creative_id" not in p, "Informe uma nova peça com LP")
     oss = dict(page_id=e["page_id"], instagram_user_id=e["instagram_user_id"], **spec)
     modelo = dict(id="0", account_id=p["conta"][4:], object_story_spec=oss, url_tags=P.UTM_META)
-    pub.validar_criativo(dict(p, creative_id="0"), modelo, expert, existente=True)
+    if dupla:
+        modelo["asset_feed_spec"] = midias_por_posicao(p, thruplay)
+    validar_peca(dict(p, creative_id="0"), modelo, expert, thruplay)
     return modelo
 
 
 def preparar(api, p, confirmar=None):
-    modelo = modelo_peca(p)
+    thruplay = p.get("optimization_goal") == "THRUPLAY"
+    modelo = modelo_peca(p, thruplay)
     oss = modelo["object_story_spec"]
     chave = assinatura(["criativo", p, modelo])
-    print("Criar somente criativo", p["conta"], p["lancamento"], p["anuncio"], oss)
+    print("Criar somente criativo", p["conta"], p["lancamento"], p["anuncio"], p.get("video_posicionamentos", p.get("imagem_posicionamentos", oss)), p["url"])
     if confirmar is None:
         print("Prévia sem escrita. Após aprovação use --confirmar", chave)
         return
     exigir(confirmar == chave, "Prévia alterada")
-    return criar_peca(api, p)["id"]
+    return criar_peca(api, p, thruplay)["id"]
 
 
-def criar_peca(api, p):
-    modelo_peca(p)
+def criar_peca(api, p, thruplay=False):
+    modelo = modelo_peca(p, thruplay)
     expert = contexto(p)
-    spec = p["object_story_spec"]
-    novo = api.criar_criativo(p["conta"], p["anuncio"], expert, object_story_spec=spec)
+    spec = p.get("object_story_spec", {})
+    kwargs = ({"asset_feed_spec": modelo["asset_feed_spec"]} if POSICOES & p.keys()
+              else {"object_story_spec": spec})
+    novo = api.criar_criativo(p["conta"], p["anuncio"], expert, **kwargs)
     print("creative_id", novo, flush=True)
     cr = api.get(identificador(novo), fields=pub.CRIATIVO)
-    pub.validar_criativo(dict(p, creative_id=novo), cr, expert, existente=True)
+    validar_peca(dict(p, creative_id=novo), cr, expert, thruplay, api)
     conferir_conteudo(spec, cr["object_story_spec"])
     return cr
 
@@ -157,16 +278,24 @@ def ler(api, p):
                and obj["status"] in ("ACTIVE", "PAUSED"), "Destino divergente")
     exigir(s["campaign_id"] == cid and f'[{p["lancamento"]}]' in c["name"], "Vínculo divergente")
     exigir(pub.horario(s["end_time"]) > datetime.now(pub.BR), "Conjunto encerrado")
-    if "object_story_spec" in p:
+    live = s.get("destination_type") == "INSTAGRAM_LIVE"
+    exigir(live == (p.get("formato") == "live_instagram"), "Destino da live divergente")
+    if live:
+        exigir(c["objective"] == "OUTCOME_TRAFFIC" and s["optimization_goal"] == "LINK_CLICKS"
+               and (s.get("promoted_object") or {}).get("page_id") == P.META_EXPERTS[expert]["page_id"],
+               "Confira a campanha e a página da live")
+    thruplay = s["optimization_goal"] == "THRUPLAY"
+    exigir("asset_feed_spec" not in p, "Use video_posicionamentos ou imagem_posicionamentos")
+    if "object_story_spec" in p or (POSICOES & p.keys() and "creative_id" not in p):
         item = com_hash(p, "sha256:" + ler_imagem(p)[2]) if "imagem" in p else p
-        cr = modelo_peca(item)
+        cr = modelo_peca(item, thruplay)
     else:
         exigir("imagem" not in p, "Imagem local exige object_story_spec")
         cr = api.get(identificador(p["creative_id"]), fields=pub.CRIATIVO)
-        pub.validar_criativo(p, cr, expert, existente=True)
+        validar_peca(p, cr, expert, thruplay, api)
     oss = cr["object_story_spec"]
     if s["optimization_goal"] == "THRUPLAY" or s.get("destination_type") == "ON_VIDEO":
-        exigir(oss.get("video_data"), "Conjunto exclusivo de vídeo")
+        exigir(oss.get("video_data") or "video_posicionamentos" in p, "Conjunto exclusivo de vídeo")
     if s.get("destination_type") == "WEBSITE":
         exigir(p.get("url"), "LP obrigatória")
     ads = sorted(api.anuncios(sid, campos="id,name,status,creative{id}"), key=lambda a: a["id"])
@@ -197,7 +326,7 @@ def executar(api, plano, confirmar=None):
         bases.append((c, s, cr, ads))
         print("Adicionar PAUSED", p["conta"], c["name"], c["id"], c["objective"], s["name"], s["id"],
               s["optimization_goal"], p["anuncio"], p.get("creative_id", "CRIAR"), p.get("imagem", ""), p.get("url") or p["post_testado"],
-              "Preservar anterior", p.get("anterior_id"), cr["object_story_spec"] if "object_story_spec" in p else "")
+              "Preservar anterior", p.get("anterior_id"), p.get("video_posicionamentos", p.get("imagem_posicionamentos", p.get("object_story_spec", ""))))
     chave = assinatura(["anuncios", plano, pub_estavel(bases)])
     if confirmar is None:
         print("Prévia sem escrita. Após aprovação use --confirmar", chave)
@@ -210,15 +339,15 @@ def executar(api, plano, confirmar=None):
         esperado = sorted(ads + anteriores, key=lambda a: a["id"])
         exigir(pub_estavel(ler(api, p)) == pub_estavel((c, s, cr, esperado)), "Conjunto mudou durante o lote")
         expert = contexto(p)
-        if "object_story_spec" in p:
+        if "creative_id" not in p:
             item = p
             if "imagem" in p:
                 arquivo, dados, sha = ler_imagem(p)
                 exigir("sha256:" + sha == cr["object_story_spec"]["link_data"]["image_hash"], "Arquivo mudou")
                 item = com_hash(p, subir(api, p, arquivo, dados))
-            cr = criar_peca(api, item)
+            cr = criar_peca(api, item, s["optimization_goal"] == "THRUPLAY")
             p = dict(p, creative_id=cr["id"])
-            p.pop("object_story_spec")
+            p.pop("object_story_spec", None)
             p.pop("imagem", None)
             exigir(pub_estavel(ler(api, p)) == pub_estavel((c, s, cr, esperado)), "Destino ou criativo mudou antes do anúncio")
         aid = api._criar_anuncio_pausado(p["conta"], sid, p["anuncio"], cr["id"], expert)

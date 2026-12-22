@@ -1213,3 +1213,182 @@ def test_ampliacao_bloqueia_divergencia(erro, capsys):
     with pytest.raises(ValueError):
         pub.ativar_lote(api, p, chave)
     api._enviar.assert_not_called()
+
+
+def test_versoes_memo_so_dentro_da_execucao(monkeypatch):
+    from scripts.ads import versoes
+    class Api:
+        pass
+    api, chamadas = Api(), []
+    ler = lambda: chamadas.append(1) or {"videos": [1]}
+    # Sem execução em curso não há cache.
+    versoes.memo(api, ("k",), ler); versoes.memo(api, ("k",), ler)
+    assert len(chamadas) == 2
+    api._memo_versoes = {}
+    primeiro = versoes.memo(api, ("k",), ler)
+    primeiro["videos"].append(2)
+    assert versoes.memo(api, ("k",), ler) == {"videos": [1]} and len(chamadas) == 3
+    # A evidência de vídeo é calculada uma vez por vídeo na execução.
+    evid = []
+    monkeypatch.setattr(versoes, "_evidencia_video", lambda a, v: evid.append(v) or (10, (1, 1), b"x"))
+    assert versoes.evidencia_video(api, "5") == versoes.evidencia_video(api, "5") and evid == ["5"]
+    api._memo_versoes = None
+    versoes.evidencia_video(api, "5")
+    assert evid == ["5", "5"]
+
+def lote_replica(capsys):
+    p, api, docs = piloto(capsys)
+    docs["40"] = dict(docs.pop("33"), id="40")
+    api.anuncios = lambda sid, **kw: [deepcopy(a) for a in docs.values() if a.get("adset_id") == sid]
+    itens = []
+    for sid in ("23", "24"):
+        docs[sid] = dict(docs["22"], id=sid, name="08 - " + sid)
+        itens.append(dict(p, campanha_id="11", origem_id="22", conjunto_id=sid, conjunto=docs[sid]["name"]))
+    enviar = api._enviar.side_effect
+
+    def criar(path, **dados):
+        resp = enviar(path, **dados)
+        aid = "5" + dados["adset_id"]
+        docs[aid] = docs.pop("33")
+        docs[aid]["id"] = resp["id"] = aid
+        return resp
+
+    api._enviar.side_effect = criar
+    return api, docs, dict(anuncios=itens, revisao_piloto="00 revisado")
+
+
+def test_replica_retomada_cache_e_preservacao(capsys):
+    from scripts.ads import replicar
+    api, docs, plano = lote_replica(capsys)
+    api.get = Mock(wraps=api.get)
+    antes = deepcopy(docs)
+    chave = replicar.executar(api, plano)
+    api._enviar.assert_not_called()
+    assert sum(c.args == ("88",) for c in api.get.call_args_list) == 1
+    replicar.executar(api, plano, chave)
+    assert api._enviar.call_count == 2
+    assert all(docs[k] == v for k, v in antes.items())
+    assert all(docs[i]["status"] == "PAUSED" for i in ("523", "524"))
+    docs["523"]["status"] = "ACTIVE"
+    nova = replicar.executar(api, plano)
+    assert nova != chave
+    replicar.executar(api, plano, nova)
+    assert api._enviar.call_count == 2 and docs["523"]["status"] == "ACTIVE"
+
+
+@pytest.mark.parametrize("erro", ["criativo", "nome", "codigo", "revisao", "origem", "duplicata", "verba", "pixel"])
+def test_replica_recusa_conflito(capsys, erro):
+    from scripts.ads import replicar
+    api, docs, plano = lote_replica(capsys)
+    p = plano["anuncios"][1]
+    if erro in ("criativo", "nome", "codigo", "pixel"):
+        a = docs["60"] = deepcopy(docs["40"])
+        a.update(id="60", adset_id="24")
+        if erro == "criativo":
+            a["creative"]["id"] = "99"
+        elif erro == "nome":
+            a["name"] = "AD777 - outro"
+        elif erro == "codigo":
+            a.update(name="AD0348 - outro", creative={"id": "99"})
+        else:
+            a["tracking_specs"] = []
+    elif erro == "revisao":
+        p["revisao_criativo"] = ""
+    elif erro == "origem":
+        docs["22"]["campaign_id"] = "12"
+    elif erro == "duplicata":
+        plano["anuncios"].append(p)
+    else:
+        p["daily_budget"] = 20
+    with pytest.raises(ValueError):
+        replicar.executar(api, plano)
+    api._enviar.assert_not_called()
+    assert getattr(api, "_memo_versoes", None) is None
+
+
+@pytest.mark.parametrize("modo", ["verba", "aceito", "incerto"])
+def test_replica_interrupcao(capsys, modo):
+    import requests
+    from scripts.ads import replicar
+    api, docs, plano = lote_replica(capsys)
+    chave = replicar.executar(api, plano)
+    enviar = api._enviar.side_effect
+
+    def rede(path, **dados):
+        if modo == "incerto":
+            raise requests.Timeout()
+        resp = enviar(path, **dados)
+        if modo == "aceito":
+            raise requests.Timeout()
+        docs["11"]["daily_budget"] = "999"
+        return resp
+
+    api._enviar.side_effect = rede
+    if modo == "aceito":
+        replicar.executar(api, plano, chave)
+        assert api._enviar.call_count == 2
+    else:
+        with pytest.raises(ValueError, match="alterada|incerto"):
+            replicar.executar(api, plano, chave)
+        api._enviar.assert_called_once()
+        if modo == "verba":
+            api._enviar.side_effect = enviar
+            nova = replicar.executar(api, plano)
+            replicar.executar(api, plano, nova)
+            assert api._enviar.call_count == 2
+
+
+@pytest.mark.parametrize("uso", ["{}", "invalido", '{"call_count":60}', '{"call_count":100}'])
+def test_replica_espera_limitada(monkeypatch, uso):
+    from scripts.ads import replicar
+    resposta = Mock(status_code=200, headers={"x-app-usage": uso})
+    resposta.json.return_value = {"id": "1"}
+    http = Mock(return_value=resposta)
+    monkeypatch.setattr(replicar.meta, "_http", http)
+    api = replicar.MetaReplicacao("offline")
+    with pytest.raises(ValueError, match="Espera encerrada"):
+        replicar.consultar(lambda: api.get("1"))
+    assert http.call_count == 13
+    resposta.headers["x-app-usage"] = '{"call_count":59}'
+    assert api.get("1")["id"] == "1"
+
+
+def test_replica_325_com_retomada(capsys):
+    from collections import Counter
+    from scripts.ads import replicar
+    api, docs, plano = lote_replica(capsys)
+    modelo = plano["anuncios"][0]
+    itens = plano["anuncios"] = []
+    origem = docs.pop("40")
+    for i in range(13):
+        cr, aid = str(700 + i), str(800 + i)
+        docs[cr] = dict(docs["88"], id=cr)
+        nome = f"AD{i:03} - teste"
+        docs[aid] = dict(origem, id=aid, creative={"id": cr}, name=nome)
+        for j in range(25):
+            sid = str(100 + j)
+            docs[sid] = dict(docs["23"], id=sid, name=f"Destino {j}")
+            itens.append(dict(modelo, conjunto_id=sid, conjunto=docs[sid]["name"], anuncio=nome, creative_id=cr))
+    api.get = Mock(wraps=api.get)
+
+    def criar(path, **dados):
+        aid = str(1000 + api._enviar.call_count)
+        dados["creative"] = {"id": dados["creative"]["creative_id"]}
+        docs[aid] = dict(dados, id=aid, effective_status="PAUSED", account_id=origem["account_id"])
+        if api._enviar.call_count == 101:
+            raise RuntimeError("interrupção simulada")
+        return {"id": aid}
+
+    api._enviar.side_effect = criar
+    chave = replicar.executar(api, plano)
+    with pytest.raises(RuntimeError, match="simulada"):
+        replicar.executar(api, plano, chave)
+    assert api._memo_versoes is None
+    nova = replicar.executar(api, plano)
+    assert nova != chave
+    api.get.reset_mock()
+    replicar.executar(api, plano, nova)
+    leituras = Counter(c.args[0] for c in api.get.call_args_list)
+    assert all(leituras[str(700 + i)] == 1 for i in range(13))
+    assert api._enviar.call_count == 325
+    assert "Conferidos 325 criados PAUSED 224 preservados 101" in capsys.readouterr().out

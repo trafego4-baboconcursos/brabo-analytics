@@ -91,9 +91,12 @@ class Meta:
         self.base = f"https://graph.facebook.com/{versao}"
 
     # ------------------------------------------------------------------ transporte
+    def _consulta(self, url, params):
+        return _http("GET", url, params=params, timeout=90).json()
+
     def get(self, caminho: str, **params) -> dict:
-        r = _http("GET", f"{self.base}/{caminho.lstrip('/')}",
-                         params={"access_token": self.token, **_serializar(params)}, timeout=90).json()
+        r = self._consulta(f"{self.base}/{caminho.lstrip('/')}",
+                           {"access_token": self.token, **_serializar(params)})
         if "error" in r:
             raise MetaErro(caminho, r["error"])
         return r
@@ -102,7 +105,7 @@ class Meta:
         params.setdefault("limit", 100)
         url, qs, out = f"{self.base}/{caminho.lstrip('/')}", {"access_token": self.token, **_serializar(params)}, []
         while url:
-            r = _http("GET", url, params=qs, timeout=90).json()
+            r = self._consulta(url, qs)
             qs = None
             if "error" in r:
                 raise MetaErro(caminho, r["error"])

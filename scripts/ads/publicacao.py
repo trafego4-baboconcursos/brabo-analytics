@@ -221,6 +221,10 @@ def validar_objetos(api, p, ids, ativos=()):
 
 def conferir_anuncio(api, p, sid, aid, expert, ativos=()):
     a = api.get(identificador(aid), fields=ANUNCIO + ",ad_review_feedback")
+    return validar_anuncio_lido(a, p, sid, aid, expert, ativos)
+
+
+def validar_anuncio_lido(a, p, sid, aid, expert, ativos=()):
     exigir(not a.get("ad_review_feedback"), "Há retorno de revisão da Meta. Confira antes de prosseguir")
     exigir(a["id"] == aid and a["adset_id"] == sid and "act_"+a["account_id"] == p["conta"]
            and a["name"] == p["anuncio"], "Vínculo incorreto")

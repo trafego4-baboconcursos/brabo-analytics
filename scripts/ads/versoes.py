@@ -70,8 +70,22 @@ def midias_por_posicao(p, thruplay=False):
                                          formato="SINGLE_VIDEO" if thruplay else "AUTOMATIC_FORMAT", **v)
 
 
+def memo(api, chave, calcular):
+    """Reutiliza apenas o conteúdo de criativos e evidências de vídeo na execução."""
+    cache = getattr(api, "_memo_versoes", None)
+    if cache is None:
+        return calcular()
+    if chave not in cache:
+        cache[chave] = calcular()
+    return deepcopy(cache[chave])
+
+
 def evidencia_video(api, vid):
     """Compara pixels da maior miniatura, sem guardar URLs assinadas no plano."""
+    return memo(api, ("evidencia", vid), lambda: _evidencia_video(api, vid))
+
+
+def _evidencia_video(api, vid):
     import io
     import requests
     from PIL import Image
@@ -268,11 +282,17 @@ def com_hash(p, valor):
     return item
 
 
-def ler(api, p):
-    expert = contexto(p)
+def destino(api, p):
     cid, sid = map(identificador, (p["campanha_id"], p["conjunto_id"]))
     c = api.get(cid, fields=pub.CAMPOS+",lifetime_budget")
     s = api.get(sid, fields=pub.CONJUNTO+",lifetime_budget")
+    return c, s
+
+
+def ler(api, p, *, base=None):
+    expert = contexto(p)
+    cid, sid = map(identificador, (p["campanha_id"], p["conjunto_id"]))
+    c, s = destino(api, p) if base is None else base[:2]
     for obj, chave, nome in ((c, cid, p["campanha"]), (s, sid, p["conjunto"])):
         exigir(obj["id"] == chave and obj["name"] == nome and "act_"+obj["account_id"] == p["conta"]
                and obj["status"] in ("ACTIVE", "PAUSED"), "Destino divergente")
@@ -291,14 +311,16 @@ def ler(api, p):
         cr = modelo_peca(item, thruplay)
     else:
         exigir("imagem" not in p, "Imagem local exige object_story_spec")
-        cr = api.get(identificador(p["creative_id"]), fields=pub.CRIATIVO)
+        crid = identificador(p["creative_id"])
+        cr = memo(api, ("criativo", crid), lambda: api.get(crid, fields=pub.CRIATIVO))
         validar_peca(p, cr, expert, thruplay, api)
     oss = cr["object_story_spec"]
     if s["optimization_goal"] == "THRUPLAY" or s.get("destination_type") == "ON_VIDEO":
         exigir(oss.get("video_data") or "video_posicionamentos" in p, "Conjunto exclusivo de vídeo")
     if s.get("destination_type") == "WEBSITE":
         exigir(p.get("url"), "LP obrigatória")
-    ads = sorted(api.anuncios(sid, campos="id,name,status,creative{id}"), key=lambda a: a["id"])
+    ads = (sorted(api.anuncios(sid, campos="id,name,status,creative{id}"), key=lambda a: a["id"])
+           if base is None else base[2])
     exigir(all(a["name"].strip().casefold() != p["anuncio"].strip().casefold()
                and a["creative"]["id"] != cr["id"] for a in ads), "Nome ou criativo já existe no conjunto")
     if "anterior_id" in p:
@@ -308,11 +330,19 @@ def ler(api, p):
 
 
 def executar(api, plano, confirmar=None):
+    try:
+        return _executar(api, plano, confirmar)
+    finally:
+        api._memo_versoes = None
+
+
+def _executar(api, plano, confirmar=None):
     exigir(not ({"status", "daily_budget", "lifetime_budget", "ativar"} & plano.keys()),
            "Ativação e verba exigem fluxo separado")
     itens = plano["anuncios"]
     exigir(isinstance(itens, list) and itens, "Lista vazia")
     exigir(len(itens) == 1 or plano.get("revisao_piloto", "").strip(), "Revise o piloto antes do lote")
+    api._memo_versoes = {}
     bases = []
     vistos = set()
     for p in itens:

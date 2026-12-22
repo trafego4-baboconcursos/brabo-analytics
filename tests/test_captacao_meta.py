@@ -67,6 +67,34 @@ def test_estrutura_vazia(modo, capsys):
     api._enviar.assert_not_called()
 
 
+@pytest.mark.parametrize("parcial", [True, False])
+def test_retomar_pausada_com_anuncios(capsys, parcial):
+    p, api, objetos = piloto()
+    inicio = dict(p, conjuntos=p["conjuntos"][:3])
+    e.executar(api, inicio)
+    cid, _ = e.executar(api, inicio, confirmar=capsys.readouterr().out.split()[-1])
+    antigos = deepcopy(objetos)
+    api.anuncios.side_effect = lambda sid, **kw: [
+        dict(id=str(100 + i), name=f"AD{i:03}") for i in range(8)
+    ] if sid == "2" else []
+    api._enviar.reset_mock()
+    if parcial:
+        p["conjuntos"] = p["conjuntos"][3:]
+    e.executar(api, p, cid)
+    api._enviar.assert_not_called()
+    chave = capsys.readouterr().out.split()[-1]
+    e.executar(api, p, cid, confirmar=chave)
+    assert all(objetos[k] == v for k, v in antigos.items())
+    assert objetos[cid]["status"] == "PAUSED"
+    assert [v["name"][:2] for k, v in objetos.items() if k not in antigos] == ["03", "04", "05", "06"]
+    assert all(c.args[0].endswith("/adsets") and c.kwargs["status"] == "PAUSED"
+               for c in api._enviar.call_args_list)
+    api._criar_anuncio_pausado.assert_not_called()
+    api._enviar.reset_mock()
+    e.executar(api, p, cid)
+    api._enviar.assert_not_called()
+
+
 def test_retomada_sem_duplicar(capsys):
     p, api, objetos = piloto()
     e.executar(api, p)

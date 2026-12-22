@@ -252,8 +252,10 @@ def executar(api, p, ids=None, confirmar=None, retomar=None):
         base = incompleto()
     elif ids:
         status = validar_objetos(api, p, ids)
-        exigir(status in ("PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "PREAPPROVED"),
-               "Aguarde a revisão antes de ativar")
+        exigir(status in LIVRE or (status in EM_REVISAO and not p.get("aguardar_todos")),
+               "Confira a revisão antes de ativar")
+        if status in EM_REVISAO:
+            print("Entrega depende da Meta", ids[-1], status)
         exigir(p.get("revisao_piloto", "").strip(), "Falta aceite do piloto")
         exigir(horario(p["fim"]) > datetime.now(BR), "Piloto encerrado")
     else:
@@ -281,7 +283,7 @@ def executar(api, p, ids=None, confirmar=None, retomar=None):
         for obj in reversed(ids):  # campanha por último
             exigir(criativo() == cr, "Criativo mudou")
             status = validar_objetos(api, p, ids, ativos)
-            exigir(status not in ("PENDING_REVIEW", "IN_PROCESS"), "Revisão pendente")
+            exigir(not (status in EM_REVISAO and p.get("aguardar_todos")), "Revisão pendente")
             api._enviar(obj, status="ACTIVE")
             ativos.append(obj)
             print("Solicitada ativação", obj)

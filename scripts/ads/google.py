@@ -170,10 +170,13 @@ class Google:
                               validar: bool = False) -> int:
         """ENABLED/PAUSED nos anúncios de uma campanha VIDEO (todos ou só `ad_ids`) e confere por releitura.
         Campanha e grupo não mudam pela API: se estiverem pausados, o anúncio ativo não veicula."""
-        assert status in ("ENABLED", "PAUSED")
+        if status not in ("ENABLED", "PAUSED"):
+            raise ValueError("Status de anúncio inválido")
         ads = [a["adGroupAd"] for a in self.buscar(conta, f"""SELECT ad_group_ad.resource_name, ad_group_ad.ad.id
             FROM ad_group_ad WHERE campaign.id = {campanha_id} AND ad_group_ad.status != 'REMOVED'""")
                if ad_ids is None or str(a["adGroupAd"]["ad"]["id"]) in {str(i) for i in ad_ids}]
+        if ad_ids is not None and {str(a["ad"]["id"]) for a in ads} != set(map(str, ad_ids)):
+            raise ValueError("Nem todos os anúncios solicitados estão na campanha")
         if not ads:
             return 0
         self.mutar_anuncios_video(conta, campanha_id, "adGroupAds", [
@@ -181,9 +184,10 @@ class Google:
             validar=validar)
         if not validar:
             nomes = {a["resourceName"] for a in ads}
-            errados = [a["adGroupAd"]["resourceName"] for a in self.buscar(conta, f"""SELECT ad_group_ad.resource_name,
-                ad_group_ad.status FROM ad_group_ad WHERE campaign.id = {campanha_id}""")
-                       if a["adGroupAd"]["resourceName"] in nomes and a["adGroupAd"]["status"] != status]
+            relidos = {a["adGroupAd"]["resourceName"]: a["adGroupAd"]["status"] for a in self.buscar(
+                conta, f"""SELECT ad_group_ad.resource_name, ad_group_ad.status
+                FROM ad_group_ad WHERE campaign.id = {campanha_id}""")}
+            errados = sorted(nome for nome in nomes if relidos.get(nome) != status)
             if errados:
                 raise RuntimeError(f"status não aplicou em {len(errados)} anúncio(s): {errados[:3]}")
         return len(ads)

@@ -683,6 +683,8 @@ Checar isso primeiro economiza o diagnóstico inteiro. Sinais de apoio, todos ef
 
 ## Operação de ads — `scripts/ads/` (2026-09-29)
 
+- `brabo auditar-capacidades --testar-midia` verifica Meta, Google Ads e o leitor TikTok em simulação. Na retomada CBO, mudanças de segmentação nos conjuntos preservados invalidam a prévia. Ativação individual exige campanha e conjunto ativos, revisão humana e autorização por ID. No piloto, a espera por revisão da Meta é opcional. Reprovação continua bloqueando.
+
 - Facebook (Meta) · A seção Formatos por posicionamento de `metodologias/OPERACAO_ADS.md` no Brain detalha os pares de imagem e vídeo, ThruPlay, carrossel por cartão, manutenção de pixel e prazo, público por URL e criação pausada de aulas, replay e live. PBC e PBB usam a identidade do Felipe com o lançamento original. O comando `brabo auditar-capacidades --testar-meta` executa testes locais com chamadas simuladas.
 
 Cada operação nas plataformas (trocar público, verba, data de fim, status, subir lista) era refeita num script temporário que sumia no fim da conversa — e os erros se repetiam (helper que engolia HTTP 4xx e devolvia vazio, dict sem `json.dumps` no payload do Meta, pixel faltando em anúncio replicado, lista do Google com duração 0). Virou um pacote no repositório:

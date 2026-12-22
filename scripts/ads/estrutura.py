@@ -172,7 +172,11 @@ def separar_preservados(reais, grupos):
         exigir(g["status"] in ("ACTIVE", "PAUSED"), "Estado inesperado no conjunto existente")
         usados = {str(a["id"]) for a in g["targeting"].get("custom_audiences", [])}
         exigir(not novos.intersection(usados), "Público já incluído em conjunto existente")
-        preservados[g["id"]] = [g["name"], g["status"], sorted(usados)]
+        # A prévia deve expirar também se alguém alterar exclusões ou outro filtro.
+        alvo = dict(g["targeting"])
+        for campo in ("custom_audiences", "excluded_custom_audiences"):
+            alvo[campo] = sorted(str(item["id"]) for item in alvo.get(campo, []))
+        preservados[g["id"]] = pub.assinatura(dict(g, targeting=alvo))
     return preservados
 
 
@@ -199,6 +203,11 @@ def situacao(api, p, camp, grupos, planos, cid, preservados=None):
         exigir(nome in grupos, "Conjunto fora do plano")
         conferir_grupo(g, grupos[nome], p["conta"], cid)
         ids[nome] = g["id"]
+        # Na captação o plano descreve apenas a estrutura. Os anúncios que
+        # já estão no conjunto não são itens a criar ou reconciliar.
+        if p.get("formato") == "captacao_sem_anuncios":
+            feitos[nome] = {}
+            continue
         ads = api.anuncios(g["id"], campos="id,name")
         indexar(ads)
         feitos[nome] = {}
@@ -288,15 +297,16 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
         if vitalicio:
             print("OUTCOME_TRAFFIC, zero anúncios", p["formato"], len(grupos), "conjuntos")
         else:
-            print("OUTCOME_LEADS, zero anúncios, pixel", P.META_EXPERTS[expert]["pixel_id"],
+            print("OUTCOME_LEADS, sem criar ou alterar anúncios, pixel", P.META_EXPERTS[expert]["pixel_id"],
                   "LEAD no site", p["posicionamento"], len(grupos), "conjuntos")
     if cid and p["modo"] == "CBO":
         atual = api.get(identificador(cid), fields=CAMPOS)
-        if atual["status"] == "ACTIVE":
-            camp = dict(camp, status="ACTIVE")
+        if atual["status"] == "ACTIVE" or (
+                atual["status"] == "PAUSED" and p.get("formato") == "captacao_sem_anuncios"):
+            camp = dict(camp, status=atual["status"])
             conferir_campanha(atual, camp, p["conta"], cid)
             preservados = separar_preservados(api.adsets(cid, campos=GRUPO), grupos)
-            print("CBO ativa preservada. Acréscimo diário zero. Conjuntos preservados", sorted(preservados))
+            print("CBO", atual["status"], "preservada. Acréscimo diário zero. Conjuntos fora do plano", sorted(preservados))
     fonte = origem(api, p, parcial=preservados is not None)
     ids, feitos = situacao(api, p, camp, grupos, planos, cid, preservados)
     previstos = codigos("\n".join(n for ads in planos.values() for n in ads))
@@ -320,7 +330,7 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
         print("Público", [a["id"] for a in alvo["custom_audiences"]],
               "Exclusões", [a["id"] for a in alvo["excluded_custom_audiences"]])
         if vazio:
-            print(nome, ids.get(nome, "novo"), "centavos", grupos[nome].get("lifetime_budget" if vitalicio else "daily_budget", "CBO"), "sem anúncios")
+            print(nome, ids.get(nome, "novo"), "centavos", grupos[nome].get("lifetime_budget" if vitalicio else "daily_budget", "CBO"), "sem criar anúncios")
             continue
         print(nome, ids.get(nome, "novo"), "centavos", grupos[nome].get("daily_budget", "CBO"),
               "pendentes", len(faltam), "de", len(ads), " ".join(sorted(codigos("\n".join(faltam)))))
@@ -374,9 +384,10 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
             pub.conferir_anuncio(api, item, sid, aid, expert)
             feitos[nome][anuncio] = aid
     exigir(situacao(api, p, camp, grupos, planos, cid, preservados) == (ids, feitos), "Reconcilie IDs")
-    print("Conferido", cid, len(ids), "conjuntos", sum(map(len, feitos.values())), "anúncios pausados")
     if vazio:
+        print("Conferido", cid, len(ids), "conjuntos do plano. Nenhum anúncio alterado.")
         return cid, ids
+    print("Conferido", cid, len(ids), "conjuntos", sum(map(len, feitos.values())), "anúncios pausados")
 
 
 def main():

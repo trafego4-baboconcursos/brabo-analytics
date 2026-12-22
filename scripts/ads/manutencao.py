@@ -89,13 +89,43 @@ def ler_ativacao(api, p):
                "ID, nome ou conta divergente")
     exigir(c["status"] == g["status"] == "ACTIVE", "Campanha e conjunto precisam estar ativos")
     exigir(g["campaign_id"] == a["campaign_id"] == cid and a["adset_id"] == sid, "Vínculo divergente")
-    exigir(f"[{codigo}]" in c["name"] and "[tráfego]" in c["name"].lower()
-           and c["objective"] == "OUTCOME_TRAFFIC" and g["destination_type"] == "WEBSITE"
-           and g["optimization_goal"] == "LANDING_PAGE_VIEWS", "Fora do tráfego de imagem")
+    exigir(f"[{codigo}]" in c["name"], "Lançamento divergente")
+    objetivo = (c["objective"], g["destination_type"], g["optimization_goal"])
+    trafego = objetivo == ("OUTCOME_TRAFFIC", "WEBSITE", "LANDING_PAGE_VIEWS")
+    captacao = objetivo == ("OUTCOME_LEADS", "WEBSITE", "OFFSITE_CONVERSIONS")
+    video = objetivo == ("OUTCOME_ENGAGEMENT", "ON_VIDEO", "THRUPLAY")
+    replay = objetivo == ("OUTCOME_TRAFFIC", "WEBSITE", "LINK_CLICKS")
+    live = objetivo == ("OUTCOME_TRAFFIC", "INSTAGRAM_LIVE", "LINK_CLICKS")
+    exigir((trafego and "[tráfego]" in c["name"].lower()) or captacao or video or replay or live,
+           "Objetivo, destino ou otimização incompatível")
+    promovido = g.get("promoted_object") or {}
+    config = P.META_EXPERTS[expert]
+    if captacao:
+        exigir(promovido.get("pixel_id") == config["pixel_id"] and promovido.get("custom_event_type") == "LEAD",
+               "Pixel ou evento de cadastro divergente")
+    if video or live:
+        exigir(promovido.get("page_id") == config["page_id"], "Página do conjunto divergente")
+    exigir(live == (p.get("formato") == "live_instagram"), "Destino de live divergente")
     exigir(pub.horario(g["end_time"]) > datetime.now(BR), "Conjunto encerrado")
     exigir(a["status"] in ("PAUSED", "ACTIVE"), "Status do anúncio incompatível")
     exigir(a["creative"]["id"] == identificador(p["creative_id"]), "Criativo trocado")
-    erros, pendente = pub.evidencia(a, expert)
+    spec = a["creative"].get("object_story_spec") or {}
+    if (trafego and not a["creative"].get("asset_feed_spec") and not spec.get("video_data")
+            and not (spec.get("link_data") or {}).get("child_attachments")):
+        erros, pendente = pub.evidencia(a, expert)
+    else:
+        from scripts.ads.versoes import validar_peca, pub_estavel
+        cr = api.get(p["creative_id"], fields=pub.CRIATIVO)
+        exigir(p.get("url") and p.get("usa_comentarios") is False, "Confira o destino aprovado")
+        validar_peca(p, cr, expert, thruplay=video, api=api)
+        if video:
+            exigir(cr["object_story_spec"].get("video_data") or "video_posicionamentos" in p, "Vídeo obrigatório")
+        exigir(not a.get("ad_review_feedback") and a["effective_status"] in pub.LIVRE | pub.EM_REVISAO | {"ACTIVE"},
+               "Revisão da Meta bloqueia a ativação")
+        exigir(any(config["pixel_id"] in t.get("fb_pixel", []) and "offsite_conversion" in t.get("action.type", [])
+                   for t in a.get("tracking_specs", [])), "Pixel ausente")
+        a = dict(a, creative=pub_estavel(cr))
+        erros, pendente = [], a["effective_status"] in pub.EM_REVISAO
     exigir(not erros, "Anúncio bloqueado por " + ", ".join(erros))
     exigir(not (pendente and p.get("aguardar_todos") is True), "Aguardar revisão conforme plano")
     exigir(set(pub.links_do_criativo(a["creative"])) == {p["url"]}, "Destino divergente")

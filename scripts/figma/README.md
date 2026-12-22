@@ -9,6 +9,7 @@ Dependências fora do `requirements.txt` (só para produção de arte, nunca no 
 | script | faz |
 |---|---|
 | `separar_secoes_painel.js` | (rodar via `use_figma`) quebra a captura de uma tela do painel em uma Section por bloco, com Atual × Proposta lado a lado. Trocar `__PAGE__`/`__ROOT__` |
+| `copiar_pecas_entre_arquivos.js` | (trechos para `use_figma`) copia peças de um arquivo Figma para outro: SVG sem texto e com cor marcando cada imagem, frames refeitos, imagens trocadas, fundos de auto layout reconstruídos. Seção 14 do playbook |
 | `vetorizar_png.py` | PNG → SVG fiel em camadas de cor (VTracer + cor-chave magenta + recorte pela silhueta). Ferramenta geral |
 | `recortar_folha_ia.py` | recorta poses/objetos de uma folha em grade gerada por IA: fundo = branco ligado à borda da folha, cada pedaço vai para a célula do seu centro, borda suave, amplia com nitidez. `recortar_folha_ia.py folha.png cols rows prefixo escala [itens_com_furo]` |
 | `recortar_pessoa_grabcut.py` | recorta pessoa de foto/arte com fundo transparente (GrabCut, sem rembg); marca rosto e áreas de texto por cima como fundo |

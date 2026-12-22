@@ -113,6 +113,8 @@ LISTAS_CADASTRADOS = {
                    "google_criada": "2026-10-30", "ate": "2026-11-09"},
     "PI-NOV-26": {"meta": "120254358786580754", "google": ("6482320788", "9497751048"),
                   "google_criada": "2026-10-30", "ate": "2026-11-16"},
+    "PI-JAN-27": {"meta": "120255054787460754", "google": ("6482320788", "9520681842"),
+                  "google_criada": "2026-12-10", "ate": "2027-01-11"},
 }
 
 # Listas de vídeo da distribuição (Facebook/Meta). A lista só conta os vídeos que estão na regra: todo anúncio

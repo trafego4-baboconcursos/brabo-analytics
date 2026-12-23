@@ -91,7 +91,7 @@ async def criativos_page(request: Request, launch_code: str | None = None):
 
 @router.get("/criativos/score")
 async def criativos_score(request: Request, launch_code: str | None = None):
-    """Nota 0-100 por ADxxx (custo por lead A), em JSON; a /criativos busca depois de abrir a página."""
+    """Nota 0-100 por ADxxx em cada plataforma (custo por lead A), em JSON; a /criativos busca depois de abrir a página."""
     from frontend.services import score_criativos as sc
     try:
         launches = await run_in_threadpool(get_launches)
@@ -100,8 +100,8 @@ async def criativos_score(request: Request, launch_code: str | None = None):
             return JSONResponse({"pontuavel": False})
         if uses_legacy_ad_codes(launch.code):   # Black usa AD-XX##, que o SQL (^AD[0-9]+) não casa
             return JSONResponse({"pontuavel": False, "motivo": "codigo_legado"})
-        leads_a = await run_in_threadpool(sc.leads_a_por_anuncio, launch.code, sc.ttl_do_lancamento(launch))
-        if leads_a is None:
+        contagem = await run_in_threadpool(sc.contagem_leads_a, launch.code, sc.ttl_do_lancamento(launch))
+        if contagem is None:
             return JSONResponse({"pontuavel": False})
         d = await _fetch_all_data(launch)
         falhas_gasto = {"Meta Ads", "Google Ads"} & set(d.get("_errors") or [])
@@ -111,9 +111,12 @@ async def criativos_score(request: Request, launch_code: str | None = None):
         ov = await run_in_threadpool(
             _creative_overview, d["meta"], d["google"], d["vendas"], None, launch_code=launch.code
         )
-        gasto = {r["ad_code"]: r["gasto"] for r in (ov or {}).get("rows", [])}
-        plataformas = sc.plataforma_por_anuncio(d["meta"], d["google"])
-        return JSONResponse({"pontuavel": True, **sc.notas_por_plataforma(gasto, leads_a, plataformas)})
+        ov = ov or {}
+        gasto_meta = {r["ad_code"]: r["gasto"] for r in ov.get("meta_rows", [])}
+        gasto_google = {r["ad_code"]: r["gasto"] for r in ov.get("google_rows", [])}
+        # Código que só existe na UTM, com o gasto da campanha do Google: também está na tabela do Google do ranking.
+        gasto_google.update({r["ad_code"]: r["gasto"] for r in ov.get("rows", []) if r.get("sem_ad_na_plataforma")})
+        return JSONResponse({"pontuavel": True, **sc.notas_do_ranking(gasto_meta, gasto_google, contagem)})
     except Exception:
         logger.exception("Criativos: falha ao calcular o score por criativo")
         return JSONResponse({"erro": "falha ao calcular"}, status_code=500)

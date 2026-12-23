@@ -204,13 +204,22 @@
       </div>
 
       <div class="note">
-        O ranking remove temperatura e bucket porque o mesmo AD pode rodar em várias campanhas. Cada linha soma todas as ocorrências do código do anúncio em captação.
+        O ranking remove temperatura e bucket porque o mesmo AD pode rodar em várias campanhas. Cada linha soma todas as ocorrências do código do anúncio em captação, dentro da mesma plataforma: anúncio que rodou no YouTube/Google e no Facebook (Meta) aparece uma vez em cada tabela. Os cards acima somam as duas.
         A coluna de vendas mostra apenas vendas rastreadas por UTM; zero significa que não encontramos comprador atribuído a esse AD nas UTMs disponíveis.
         Score (0–100): compara o custo por lead A do anúncio com a mediana dos anúncios da mesma plataforma — Facebook (Meta) com Facebook, Google com Google. O Google não é comparado com o Facebook porque o lead A dele compra mais (2 a 2,4 vezes nos lançamentos de nov/26) e a pesquisa não mede isso; a divisão de verba entre plataformas se decide pelo CPA. 50 = na mediana; abaixo de 25 = lead caro para a qualidade (custo por lead A acima de 1,5× a mediana), vale rever o criativo; acima de 75 = lead bom pelo custo. Lead A = respondeu a pesquisa e ficou na metade de cima do score da pesquisa. Sem nota com menos de 30 leads A. Funciona durante a captação, antes de qualquer venda.
       </div>
 
+      {# Uma tabela por plataforma: o mesmo ADxxx pode ser outro anúncio no Meta e no Google. Código que só existe na UTM
+         (`sem_ad_na_plataforma`) tem o gasto da campanha do Google, então entra na tabela do Google. #}
+      {% set ranking_google = ov.google_rows + (ov.rows | selectattr("sem_ad_na_plataforma", "defined") | list) %}
+      <div id="cs-ranking" data-score-url="/criativos/score?launch_code={{ active_code }}">
+      {% for plat, rotulo, lista in [("google", "YouTube / Google", ranking_google), ("meta", "Facebook (Meta)", ov.meta_rows)] if lista %}
+      <div style="font-size:13px;font-weight:700;color:var(--{{ plat }}-color);margin:16px 0 8px;">
+        <i class="ti ti-brand-{{ plat }}"></i> {{ rotulo }}
+        <span style="font-weight:400;color:var(--bs-ink-muted);"> — {{ lista | length }} anúncios · {{ lista | sum(attribute='gasto') | brl }} · {{ lista | sum(attribute='leads') | num }} leads · {{ lista | sum(attribute='vendas') | num }} vendas · {{ lista | sum(attribute='faturamento') | brl }}</span>
+      </div>
       <div class="table-wrap funil-table-wrap">
-        <table class="funil-table criativos-overview-table" id="cs-tabela" data-score-url="/criativos/score?launch_code={{ active_code }}" style="table-layout:fixed;width:100%;">
+        <table class="funil-table criativos-overview-table" style="table-layout:fixed;width:100%;">
           <colgroup>
             <col style="width:36px"><col style="width:320px;min-width:200px"><col style="width:110px"><col style="width:70px"><col style="width:90px"><col style="width:72px"><col style="width:60px"><col style="width:90px"><col style="width:90px"><col style="width:110px"><col style="width:70px">
           </colgroup>
@@ -230,16 +239,17 @@
             </tr>
           </thead>
           <tbody>
-            {% for c in ov.rows %}
+            {% for c in lista %}
             {% set td = drive_thumbnails.get(c.ad_code) if drive_thumbnails else None %}
+            {% set yt = c.video_id if plat == "google" else None %}
             <tr class="{{ 'top3' if loop.index <= 3 else '' }}">
               <td class="numero">{{ loop.index }}</td>
               <td style="max-width:320px;overflow:hidden;padding:6px 10px;">
                 <div style="display:flex;align-items:center;gap:10px;">
-                  {% if td %}
-                  <img src="{{ td.thumb }}" alt="{{ c.ad_code }}"
+                  {% if td or yt %}
+                  <img src="{{ 'https://i.ytimg.com/vi/' ~ yt ~ '/mqdefault.jpg' if yt else td.thumb }}" alt="{{ c.ad_code }}"
                        style="width:72px;height:48px;object-fit:cover;border-radius:5px;border:1px solid var(--bs-border);cursor:pointer;flex-shrink:0;"
-                       data-preview="{{ td.preview }}" data-title="{{ c.ad_code }}"
+                       data-preview="{{ 'https://www.youtube.com/embed/' ~ yt if yt else td.preview }}" data-title="{{ c.ad_code }}"{% if plat == 'google' %} data-plataforma="google"{% endif %}
                        data-gasto="{{ c.gasto | brl }}" data-leads="{{ c.leads | num }}" data-cpl="{{ c.cpl | brl }}"
                        data-cpm="{{ c.cpm | brl }}" data-vendas="{{ c.vendas | num }}"
                        data-roas="{{ '%.2f'|format(c.roas) | replace('.', ',') }}x"
@@ -249,24 +259,18 @@
                        data-body="{{ '%.2f'|format(c.body_rate) | replace('.', ',') }}"
                        onclick="openVideoModalFromEl(this)"
                        onerror="this.src='/assets/placeholder-ad.png';this.onerror=null;">
-                  {% elif c.video_id %}
-                  <a href="https://youtu.be/{{ c.video_id }}" target="_blank" rel="noopener" style="flex-shrink:0;">
-                    <img src="https://img.youtube.com/vi/{{ c.video_id }}/mqdefault.jpg" alt="{{ c.ad_code }}"
-                         style="width:72px;height:48px;object-fit:cover;border-radius:5px;border:1px solid var(--bs-border);"
-                         onerror="this.src='/assets/placeholder-ad.png';this.onerror=null;">
-                  </a>
                   {% else %}
                   <div style="width:72px;height:48px;border-radius:5px;border:1px dashed var(--bs-border-s);background:var(--bs-accent-bg);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
                     <i class="ti ti-photo" style="color:var(--bs-ink-subtle);font-size:20px"></i>
                   </div>
                   {% endif %}
-                  <strong title="{{ c.nome }}" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">{% if c.video_id and not td %}<a href="https://youtu.be/{{ c.video_id }}" target="_blank" rel="noopener">{{ c.nome }}</a>{% else %}{{ c.nome }}{% endif %}</strong>
+                  <strong title="{{ c.nome }}" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">{{ c.nome }}</strong>
                 </div>
               </td>
               <td class="numero">{{ c.gasto | brl }}</td>
               <td class="numero"><strong>{{ c.leads | num }}</strong></td>
               <td class="numero {{ 'positivo' if c.cpl and c.cpl < 3 else ('negativo' if c.cpl > 8 else '') }}">{{ c.cpl | brl }}</td>
-              <td class="numero cs-score" data-ad="{{ c.ad_code }}"><span class="cs-skel"></span></td>
+              <td class="numero cs-score" data-plat="{{ plat }}" data-ad="{{ c.ad_code }}"><span class="cs-skel"></span></td>
               <td class="numero">{{ c.ctr | pct(2) }}</td>
               <td class="numero">{{ c.cpm | brl }}</td>
               <td class="numero"><strong>{{ c.vendas | num }}</strong></td>
@@ -277,9 +281,11 @@
           </tbody>
         </table>
       </div>
+      {% endfor %}
+      </div>
       <script>
       (function () {
-        var tabela = document.getElementById('cs-tabela');
+        var tabela = document.getElementById('cs-ranking');
         if (!tabela) return;
         var celulas = tabela.querySelectorAll('td.cs-score');
         var brl = function (v) { return Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); };
@@ -306,9 +312,9 @@
                 : 'Ainda não há respostas pontuáveis da pesquisa neste lançamento (ou a pesquisa é do Typeform antigo)');
               return;
             }
-            var anuncios = d.anuncios || {};
+            var notas = d.por_plataforma || {};
             celulas.forEach(function (td) {
-              var a = anuncios[td.getAttribute('data-ad')];
+              var a = (notas[td.getAttribute('data-plat')] || {})[td.getAttribute('data-ad')];
               if (!a) { vazio(td, 'Sem dado de score para este AD'); return; }
               if (a.nota === null || a.nota === undefined) {
                 vazio(td, MOTIVOS[a.motivo] || 'Sem dado de score para este AD');

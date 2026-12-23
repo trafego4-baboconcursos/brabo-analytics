@@ -82,16 +82,29 @@ def notas_por_plataforma(gasto: dict[str, float], leads_a: dict[str, int], plata
     return {"medianas": medianas, "anuncios": anuncios}
 
 
-def plataforma_por_anuncio(meta, google) -> dict[str, str]:
-    """{ADxxx: "meta" | "google"} pela plataforma onde o anúncio mais gastou na captação."""
-    total: dict[str, dict[str, float]] = {}
-    for plat, itens in (("meta", getattr(meta, "captacao_por_ad", None)), ("google", getattr(google, "anuncios_por_ad", None))):
-        for item in itens or []:
-            code = str(item.get("ad_code") or "").upper()
-            if code:
-                d = total.setdefault(code, {})
-                d[plat] = d.get(plat, 0.0) + float(item.get("gasto") or 0)
-    return {code: max(d, key=d.get) for code, d in total.items()}
+def notas_do_ranking(gasto_meta: dict[str, float], gasto_google: dict[str, float], contagem: dict) -> dict:
+    """Notas do Ranking Geral, uma por anúncio em cada plataforma: {"medianas", "por_plataforma": {"meta": {AD: nota}, ...}}.
+
+    O mesmo ADxxx pode rodar no Meta e no Google (às vezes com outro criativo). Aí cada lado usa só os leads A do seu
+    canal (`por_canal_ad`). Anúncio de uma plataforma só usa a contagem por código inteira (`por_ad`), que inclui o
+    lead cuja UTM traz o código mas não identifica o canal."""
+    por_ad, por_canal = contagem["por_ad"], contagem["por_canal_ad"]
+    gasto: dict[str, float] = {}
+    leads: dict[str, int] = {}
+    plat_de: dict[str, str] = {}
+    for plat, proprio, outro in (("meta", gasto_meta, gasto_google), ("google", gasto_google, gasto_meta)):
+        for ad, valor in proprio.items():
+            chave = f"{plat}:{ad}"
+            gasto[chave], plat_de[chave] = valor, plat
+            n = por_canal.get(chave) if ad in outro else por_ad.get(ad)
+            if n:
+                leads[chave] = n
+    r = notas_por_plataforma(gasto, leads, plat_de)
+    saida: dict[str, dict] = {"meta": {}, "google": {}}
+    for chave, nota in r["anuncios"].items():
+        plat, ad = chave.split(":", 1)
+        saida[plat][ad] = nota
+    return {"medianas": r["medianas"], "por_plataforma": saida}
 
 
 def _utms_dos_respondentes(code: str, emails: list[str]) -> pd.DataFrame:
@@ -126,13 +139,14 @@ def leads_a_dos_respondentes(resp: pd.DataFrame, na_base: set[str], m: dict) -> 
 
 
 def contar_por_unidade(utms: pd.DataFrame, emails_a: set[str], casar) -> dict:
-    """Conta os leads A por anúncio, por conjunto/grupo e por par conjunto × anúncio. Pura.
+    """Conta os leads A por anúncio (no total e por canal, "meta:AD1"), por conjunto/grupo e por par conjunto × anúncio. Pura.
 
     `casar(source, medium, campaign, content) -> (plataforma, grupo_id) | None` (`vendas_por_grupo.casador_de_grupos`).
     `total_canal` = leads A cuja campanha é Meta ou Google (denominador da cobertura do score por conjunto)."""
     from frontend.services.classificadores import _classify_campaign  # noqa: PLC0415
 
     por_ad: dict[str, int] = {}
+    por_canal_ad: dict[str, int] = {}
     por_grupo: dict[str, int] = {}
     por_par: dict[str, int] = {}
     total_canal = 0
@@ -141,8 +155,12 @@ def contar_por_unidade(utms: pd.DataFrame, emails_a: set[str], casar) -> dict:
             continue
         if ad:
             por_ad[ad] = por_ad.get(ad, 0) + 1
-        if _classify_campaign(campaign or "", source or "", medium or "")["channel"] in ("Meta Ads", "Google Ads"):
+        canal = {"Meta Ads": "meta", "Google Ads": "google"}.get(
+            _classify_campaign(campaign or "", source or "", medium or "")["channel"])
+        if canal:
             total_canal += 1
+            if ad:
+                por_canal_ad[f"{canal}:{ad}"] = por_canal_ad.get(f"{canal}:{ad}", 0) + 1
         achou = casar(source or "", medium or "", campaign or "", content or "")
         if not achou:
             continue
@@ -151,7 +169,7 @@ def contar_por_unidade(utms: pd.DataFrame, emails_a: set[str], casar) -> dict:
         if ad:
             par = f"{chave}|{ad}"
             por_par[par] = por_par.get(par, 0) + 1
-    return {"por_ad": por_ad, "por_grupo": por_grupo, "por_par": por_par, "total_canal": total_canal}
+    return {"por_ad": por_ad, "por_canal_ad": por_canal_ad, "por_grupo": por_grupo, "por_par": por_par, "total_canal": total_canal}
 
 
 def _contagem_leads_a_sem_cache(code: str) -> dict | None:
@@ -183,12 +201,6 @@ def contagem_leads_a(code: str, ttl: int = TTL_PADRAO) -> dict | None:
     from frontend.cache import _get_or_compute  # noqa: PLC0415
 
     return _get_or_compute(code, "score_leads_a_contagem", lambda: _contagem_leads_a_sem_cache(code), ttl=ttl)
-
-
-def leads_a_por_anuncio(code: str, ttl: int = TTL_PADRAO) -> dict[str, int] | None:
-    """{ADxxx: nº de leads A}, da contagem compartilhada. None sem pesquisa pontuável."""
-    c = contagem_leads_a(code, ttl)
-    return None if c is None else c["por_ad"]
 
 
 def ttl_do_lancamento(launch) -> int:

@@ -48,12 +48,16 @@ def test_notas_por_plataforma_compara_cada_plataforma_com_ela_mesma():
     assert a["AD3"]["mediana"] == 225.0 and a["AD3"]["plataforma"] == "google"
 
 
-def test_plataforma_por_anuncio_pelo_maior_gasto():
-    from types import SimpleNamespace
-    meta = SimpleNamespace(captacao_por_ad=[{"ad_code": "ad1", "gasto": 10}, {"ad_code": "AD2", "gasto": 5}])
-    google = SimpleNamespace(anuncios_por_ad=[{"ad_code": "AD2", "gasto": 50}])
-    assert sc.plataforma_por_anuncio(meta, google) == {"AD1": "meta", "AD2": "google"}
-    assert sc.plataforma_por_anuncio(None, None) == {}
+def test_notas_do_ranking_separa_o_anuncio_que_rodou_nas_duas_plataformas():
+    """AD1 roda nas duas: cada tabela usa o gasto e os leads A do seu canal. AD2/AD3 (um canal só) usam a contagem
+    por código inteira, inclusive o lead cuja UTM não identifica o canal."""
+    contagem = {"por_ad": {"AD1": 150, "AD2": 50, "AD3": 40}, "por_canal_ad": {"meta:AD1": 100, "google:AD1": 40, "meta:AD2": 45}}
+    r = sc.notas_do_ranking({"AD1": 1000.0, "AD2": 1000.0}, {"AD1": 800.0, "AD3": 400.0}, contagem)
+    assert r["por_plataforma"]["meta"]["AD1"]["leads_a"] == 100 and r["por_plataforma"]["meta"]["AD1"]["custo_a"] == 10.0
+    assert r["por_plataforma"]["google"]["AD1"]["leads_a"] == 40 and r["por_plataforma"]["google"]["AD1"]["custo_a"] == 20.0
+    assert r["por_plataforma"]["meta"]["AD2"]["leads_a"] == 50
+    assert r["por_plataforma"]["google"]["AD3"]["leads_a"] == 40
+    assert r["medianas"] == {"meta": 15.0, "google": 15.0}
 
 
 # ── Tarefa 2: leads A por anúncio e compradores num lugar só ──────────────────────────────────────────────────
@@ -117,6 +121,7 @@ def test_criativos_conta_leads_a_sem_montar_a_base_inteira(monkeypatch):
     assert c["por_ad"] == {"AD1": 1, "AD2": 1}
     assert c["por_grupo"] == {"meta:7": 2} and c["por_par"] == {"meta:7|AD1": 1, "meta:7|AD2": 1}
     assert c["total_canal"] == 2
+    assert c["por_canal_ad"] == {"meta:AD1": 1, "meta:AD2": 1}
 
 
 def test_criativos_e_conjuntos_leem_a_pesquisa_uma_vez(monkeypatch):
@@ -134,7 +139,7 @@ def test_criativos_e_conjuntos_leem_a_pesquisa_uma_vez(monkeypatch):
     monkeypatch.setattr(scj, "_publicos_dos_grupos", lambda code: {})
     monkeypatch.setattr(scj, "_segmentos_google", lambda code, casar: {})
     code = "TESTE-LEITURA-UNICA"
-    assert sc.leads_a_por_anuncio(code) == {"AD1": 1}
+    assert sc.contagem_leads_a(code)["por_ad"] == {"AD1": 1}
     assert scj.score_conjuntos(code)["conjuntos"]["meta:7"]["leads_a"] == 1
     assert leituras == [code]
 
@@ -188,8 +193,10 @@ def _fakes_da_rota(monkeypatch, leads_a, lancamento=True):
                         lambda code, launches: SimpleNamespace(code="PES-NOV-26") if lancamento else None)
     monkeypatch.setattr(media, "_fetch_all_data", _dados)
     monkeypatch.setattr(media, "_creative_overview",
-                        lambda *a, **k: {"rows": [{"ad_code": "AD1", "gasto": 3000.0}]})
-    monkeypatch.setattr(sc, "leads_a_por_anuncio", lambda code, ttl=None: leads_a)
+                        lambda *a, **k: {"meta_rows": [{"ad_code": "AD1", "gasto": 3000.0}], "google_rows": [], "rows": [
+                            {"ad_code": "AD1", "gasto": 3000.0}, {"ad_code": "AD9", "gasto": 10.0, "sem_ad_na_plataforma": True}]})
+    monkeypatch.setattr(sc, "contagem_leads_a",
+                        lambda code, ttl=None: None if leads_a is None else {"por_ad": leads_a, "por_canal_ad": {}})
 
 
 def test_rota_score_devolve_notas(client_trafego, monkeypatch):
@@ -197,7 +204,8 @@ def test_rota_score_devolve_notas(client_trafego, monkeypatch):
     r = client_trafego.get("/criativos/score?launch_code=PES-NOV-26")
     assert r.status_code == 200
     j = r.json()
-    assert j["pontuavel"] is True and j["anuncios"]["AD1"]["mediana"] == 60.0 and j["anuncios"]["AD1"]["nota"] == 50
+    assert j["pontuavel"] is True and j["por_plataforma"]["meta"]["AD1"]["mediana"] == 60.0 and j["por_plataforma"]["meta"]["AD1"]["nota"] == 50
+    assert "AD9" in j["por_plataforma"]["google"]   # gasto do Google casado só pela UTM fica na tabela do Google
 
 
 def test_rota_score_sem_pesquisa_pontuavel(client_trafego, monkeypatch):
@@ -217,7 +225,7 @@ def test_rota_score_falha_devolve_500(client_trafego, monkeypatch):
     def _boom(code, ttl=None):
         raise RuntimeError("x")
 
-    monkeypatch.setattr(sc, "leads_a_por_anuncio", _boom)
+    monkeypatch.setattr(sc, "contagem_leads_a", _boom)
     r = client_trafego.get("/criativos/score?launch_code=PES-NOV-26")
     assert r.status_code == 500 and r.json() == {"erro": "falha ao calcular"}
 
@@ -230,7 +238,7 @@ def test_rota_score_black_codigo_legado(client_trafego, monkeypatch):
     def _nao_deve_chamar(code, ttl=None):
         raise AssertionError("chamada pesada antes do retorno antecipado")
 
-    monkeypatch.setattr(sc, "leads_a_por_anuncio", _nao_deve_chamar)
+    monkeypatch.setattr(sc, "contagem_leads_a", _nao_deve_chamar)
     r = client_trafego.get("/criativos/score?launch_code=BV-25")
     assert r.status_code == 200 and r.json() == {"pontuavel": False, "motivo": "codigo_legado"}
 
@@ -256,7 +264,7 @@ def test_rota_score_ignora_erro_de_fonte_que_nao_e_gasto(client_trafego, monkeyp
 
     monkeypatch.setattr(media, "_fetch_all_data", _dados)
     r = client_trafego.get("/criativos/score?launch_code=PES-NOV-26")
-    assert r.status_code == 200 and r.json()["anuncios"]["AD1"]["nota"] == 50
+    assert r.status_code == 200 and r.json()["por_plataforma"]["meta"]["AD1"]["nota"] == 50
 
 
 def test_rota_score_tem_permissao_de_midia():

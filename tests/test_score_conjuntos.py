@@ -308,3 +308,8 @@ def test_tabela_por_conjunto_nao_usa_a_ordenacao_generica():
     ths = re.findall(r"<th\b[^>]*>", thead)
     assert len(ths) == 6
     assert all("data-nosort" in th and "data-sc-col=" in th for th in ths)
+
+
+def test_meta_e_google_usam_a_nota_da_propria_plataforma():
+    assert "d.por_plataforma.meta" in _template("meta.html")
+    assert "d.por_plataforma.google" in _template("google.html")

@@ -2,8 +2,9 @@
 titulo: "Arquitetura do Brabo Analytics — 2026-11-03"
 area: sistema
 status: vigente
-atualizado: 2026-12-22
+atualizado: 2026-12-23
 responde:
+  - "por que a miniatura do criativo abre um video do youtube no lugar do anuncio do meta"
   - "como gerar token do ga4 com permissao de edicao"
   - "onde fica o monitor de boas-vindas no dia de abertura do carrinho"
   - "por que codigo_sck e codigo_src da hotmart estao vazios"
@@ -479,6 +480,9 @@ relacionados:
 > - [[ARQUITETURA#18/12/2026 — Driver PostgreSQL e comparação de mídia|18/12/2026 — Driver PostgreSQL e comparação de mídia]]
 >
 > **Comparação por dia da etapa (18/12/2026)**
+>
+>
+> **Modal do criativo: mesmo código com peças diferentes no Meta e no Google (2026-12-23)**
 >
 
 <!-- SUMARIO:FIM -->
@@ -3158,3 +3162,11 @@ O requirements.txt inclui psycopg 3 com binário para URLs postgresql+psycopg e 
 ## Comparação por dia da etapa (18/12/2026)
 
 scripts/comparar_etapas.py consulta o calendário operacional e as tabelas diárias do Analytics em transações somente leitura. O Brabo Tools o executa via performance.py medir-efeito-acao --etapa pre-quali ou captacao. Sem etapa permanece scripts/efeito_acao.py.
+
+## Modal do criativo: mesmo código com peças diferentes no Meta e no Google (2026-12-23)
+
+**Sintoma.** Na pré-quali do PI-JAN-27, a miniatura do AD030 do Facebook (Meta) abria um vídeo do YouTube. O código AD030 é "CX M V4" no Meta e "INSS" no Google; `frontend/services/criativo_midia.py` buscava só pelo código e punha o YouTube na frente da imagem do Meta.
+
+**Regra atual.** Linha do Google envia `data-plataforma="google"`, que vira `?plataforma=google` em `/api/creative-media`, e recebe só o vídeo do Google. Nas demais linhas, o YouTube só entra se o nome completo do anúncio for igual ao do Meta, ou se o anúncio não existir no Meta. Tabela nova de anúncios do Google precisa levar esse atributo. Em `/pre-qualificacao` e `/google`, a miniatura da linha do Google vem do próprio vídeo.
+
+**Dependência.** O vídeo do anúncio do Meta toca pelo Drive (`launch_config.drive_folder_url`). Sem a pasta cadastrada, o modal mostra só a imagem estática do Meta.

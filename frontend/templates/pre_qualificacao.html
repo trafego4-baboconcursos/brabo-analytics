@@ -405,8 +405,8 @@
               {% if mostra_thumb %}
               <td style="padding:4px 6px;">
                 {% if td %}
-                <img src="{{ td.thumb }}" alt="{{ a.ad_code }}"
-                     data-preview="{{ td.preview }}" data-title="{{ a.ad_code }}"
+                <img src="{{ 'https://i.ytimg.com/vi/' ~ a.video_id ~ '/mqdefault.jpg' if a.video_id else td.thumb }}" alt="{{ a.ad_code }}"
+                     data-preview="{{ 'https://www.youtube.com/embed/' ~ a.video_id if a.video_id else td.preview }}" data-title="{{ a.ad_code }}" data-plataforma="google"
                      data-gasto="{{ a.gasto | brl }}" data-leads="{{ a.leads | num }}"
                      data-cpl="{{ a.cpl | brl if a.leads > 0 else '' }}" data-cpm="{{ a.cpm | brl }}"
                      data-ctr="{{ '%.2f'|format(a.ctr) | replace('.', ',') if a.ctr is defined }}"

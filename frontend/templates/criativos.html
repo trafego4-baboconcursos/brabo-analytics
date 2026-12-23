@@ -683,7 +683,7 @@
           <div class="recorte-item">
             {% if td %}
             <img src="{{ td.thumb }}" alt="{{ c.ad_code }}" class="recorte-thumb"
-                 data-preview="{{ td.preview }}" data-title="{{ c.ad_code }}"
+                 data-preview="{{ td.preview }}" data-title="{{ c.ad_code }}" data-plataforma="google"
                  data-gasto="{{ c.gasto | brl }}" data-leads="{{ c.leads | num }}"
                  data-vendas="{{ c.vendas | num }}" data-roas="{{ c.roas | num(2) }}x"
                  onclick="openVideoModalFromEl(this)"

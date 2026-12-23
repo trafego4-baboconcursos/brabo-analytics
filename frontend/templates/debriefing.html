@@ -1664,7 +1664,7 @@ html.bs-slides .aula-thumb:hover img { transform: none; }
   </div>
   {% endif %}
 
-  {% macro top_ads_table(ads, header_bg) %}
+  {% macro top_ads_table(ads, header_bg, plataforma='') %}
     <div class="table-wrap">
       <table class="dbf-table">
         <thead>
@@ -1681,7 +1681,7 @@ html.bs-slides .aula-thumb:hover img { transform: none; }
         <tbody>
           {% for a in ads %}
           <tr>
-            {{ thumb_td(a.ad_code, {"gasto": a.gasto | brl, "leads": a.leads | num, "vendas": a.vendas | num, "roas": ('%.2f'|format(a.roas) | replace('.', ',')) + 'x'}) }}
+            {{ thumb_td(a.ad_code, {"gasto": a.gasto | brl, "leads": a.leads | num, "vendas": a.vendas | num, "roas": ('%.2f'|format(a.roas) | replace('.', ',')) + 'x', "plataforma": plataforma}) }}
             <td>{{ ad_label(a.ad_code, a.nome) }}</td>
             <td class="num">{{ a.gasto | brl }}</td>
             <td class="num">{{ a.leads | num }}</td>
@@ -1891,7 +1891,7 @@ html.bs-slides .aula-thumb:hover img { transform: none; }
         <tbody>
           {% for a in dbf.preq_top_ads.google %}
           <tr>
-            {{ thumb_td(a.ad_code, {"gasto": a.gasto | brl, "leads": a.leads | num, "cpl": a.cpl | brl}) }}
+            {{ thumb_td(a.ad_code, {"gasto": a.gasto | brl, "leads": a.leads | num, "cpl": a.cpl | brl, "plataforma": "google"}) }}
             <td>{{ ad_label(a.ad_code, a.nome) }}{% if a.antigo %} <span class="ldt-pct">(antigo)</span>{% endif %}</td>
             <td class="num">{{ a.gasto | brl }}</td>
             <td class="num">{{ a.leads | num }}</td>
@@ -2261,7 +2261,7 @@ html.bs-slides .aula-thumb:hover img { transform: none; }
   {% if dbf.top_ads_captacao and dbf.top_ads_captacao.google %}
   <div class="dbf-section">
     <div class="dbf-section-title" data-tag="Captação"><i class="ti ti-trophy"></i> Top 5 Melhores Ads {{ plat_badge("YouTube") }}</div>
-    {{ top_ads_table(dbf.top_ads_captacao.google, 'var(--google-color)') }}
+    {{ top_ads_table(dbf.top_ads_captacao.google, 'var(--google-color)', 'google') }}
   </div>
   {% endif %}
 
@@ -2882,7 +2882,7 @@ html.bs-slides .aula-thumb:hover img { transform: none; }
               {% set td = drive_thumbnails.get(row.ad_code) if has_thumbs else None %}
               <tr>
                 {% if has_thumbs %}
-                <td style="padding:4px 6px">{% if td %}<img src="{{ td.thumb }}" data-preview="{{ td.preview }}" data-title="{{ row.ad_code }}" data-gasto="{{ row.gasto | brl }}" data-leads="{{ row.leads | num }}" data-cpl="{{ row.cpl | brl }}" data-vendas="{{ row.vendas | num }}" data-roas="{{ '%.2f'|format(row.roas) | replace('.', ',') }}x" data-ctr="{{ '%.2f'|format(row.ctr) | replace('.', ',') if row.ctr is defined }}" data-hook="{{ '%.2f'|format(row.hook_rate) | replace('.', ',') if row.hook_rate is defined }}" data-body="{{ '%.2f'|format(row.body_rate) | replace('.', ',') if row.body_rate is defined }}" onclick="openVideoModalFromEl(this)" style="width:64px;height:42px;object-fit:cover;border-radius:4px;cursor:pointer;display:block" loading="lazy" onerror="this.style.display='none'">{% endif %}</td>
+                <td style="padding:4px 6px">{% if td %}<img src="{{ td.thumb }}" data-preview="{{ td.preview }}" data-title="{{ row.ad_code }}" data-plataforma="google" data-gasto="{{ row.gasto | brl }}" data-leads="{{ row.leads | num }}" data-cpl="{{ row.cpl | brl }}" data-vendas="{{ row.vendas | num }}" data-roas="{{ '%.2f'|format(row.roas) | replace('.', ',') }}x" data-ctr="{{ '%.2f'|format(row.ctr) | replace('.', ',') if row.ctr is defined }}" data-hook="{{ '%.2f'|format(row.hook_rate) | replace('.', ',') if row.hook_rate is defined }}" data-body="{{ '%.2f'|format(row.body_rate) | replace('.', ',') if row.body_rate is defined }}" onclick="openVideoModalFromEl(this)" style="width:64px;height:42px;object-fit:cover;border-radius:4px;cursor:pointer;display:block" loading="lazy" onerror="this.style.display='none'">{% endif %}</td>
                 {% endif %}
                 <td>{{ ad_label(row.ad_code, row.nome) }}</td>
                 <td class="num">{{ row.leads | num }}</td>

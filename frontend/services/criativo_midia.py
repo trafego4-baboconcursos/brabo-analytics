@@ -10,6 +10,9 @@ código curto. Aqui montamos o que existe de cada anúncio, na ordem de qualidad
   2. Meta (`ad_creatives`): bytes da imagem/miniatura gravados no banco (a URL do CDN expira).
   3. YouTube (`google_ads_daily.video_id`): vídeo do anúncio do Google, embutido.
 
+O mesmo código pode ser um criativo no Meta e outro no Google (AD030 do PI-JAN-27: "CX M V4" × "INSS"). Linha do Google pede
+`plataforma="google"` e recebe só o vídeo do Google; nas demais, o YouTube só entra se o nome do anúncio bater com o do Meta.
+
 Se o anúncio não existe no lançamento da página (ex.: "validado" de um lançamento anterior), procura nos lançamentos mais recentes.
 """
 from __future__ import annotations
@@ -193,8 +196,17 @@ def _youtube(launch_code: str, ad_code: str) -> dict | None:
     return {"nome": r[0], "item": {"kind": "youtube", "src": f"https://www.youtube.com/embed/{r[1]}", "nome": "Vídeo (YouTube)"}}
 
 
-def _montar(launch_code: str, ad_code: str) -> dict | None:
+def _mesmo_nome(a: str | None, b: str | None) -> bool:
+    return " ".join((a or "").split()).casefold() == " ".join((b or "").split()).casefold()
+
+
+def _montar(launch_code: str, ad_code: str, plataforma: str = "") -> dict | None:
     """Mídia do anúncio num lançamento só; None se não há nada."""
+    yt = _youtube(launch_code, ad_code)
+    if plataforma == "google" and yt:
+        return {"ad_code": ad_code, "launch_origem": launch_code, "nome": yt["nome"], "tipo": "video",
+                "fonte": ["youtube"], "itens": [yt["item"]]}
+
     itens: list[dict] = []
     nome = None
     fonte = []
@@ -209,13 +221,12 @@ def _montar(launch_code: str, ad_code: str) -> dict | None:
         if itens:
             fonte.append("drive")
 
-    yt = _youtube(launch_code, ad_code)
-    if yt and not any(i["kind"] == "drive_video" for i in itens):
+    meta = _meta(launch_code, ad_code)
+    if yt and not any(i["kind"] == "drive_video" for i in itens) and (not meta or _mesmo_nome(meta["nome"], yt["nome"])):
         itens.insert(0, yt["item"])
         nome = nome or yt["nome"]
         fonte.append("youtube")
 
-    meta = _meta(launch_code, ad_code)
     if meta:
         nome = meta["nome"] or nome      # o nome oficial do anúncio é o da plataforma
         if not any(i["kind"] == "image" for i in itens):
@@ -236,17 +247,18 @@ def _montar(launch_code: str, ad_code: str) -> dict | None:
     return {"ad_code": ad_code, "launch_origem": launch_code, "nome": nome, "tipo": tipo, "fonte": fonte, "itens": itens}
 
 
-def resolver(launch_code: str, ad_code: str) -> dict | None:
+def resolver(launch_code: str, ad_code: str, plataforma: str = "") -> dict | None:
     """Manifesto de mídia do anúncio (cache 10 min). `launch_code` é o da página; se nada for achado nele,
     tenta os lançamentos mais recentes onde o mesmo código apareceu (anúncio validado de lançamento anterior)."""
     ad_code = (ad_code or "").strip().upper()
     launch_code = (launch_code or "").strip().upper()
-    chave = f"{launch_code}::{ad_code}"
+    plataforma = "google" if (plataforma or "").strip().lower() == "google" else ""
+    chave = f"{launch_code}::{ad_code}::{plataforma}"
     c = _manifesto_cache.get(chave)
     if c and time.time() - c[0] < _TTL_MANIFESTO:
         return c[1]
 
-    res = _montar(launch_code, ad_code) if launch_code else None
+    res = _montar(launch_code, ad_code, plataforma) if launch_code else None
     if res is None:
         with _get_engine().connect() as conn:
             outros = [r[0] for r in conn.execute(
@@ -255,7 +267,7 @@ def resolver(launch_code: str, ad_code: str) -> dict | None:
                 {"a": ad_code, "ex": launch_code, "n": _MAX_LANCAMENTOS_FALLBACK},
             ).fetchall()]
         for cod in outros:
-            res = _montar(cod, ad_code)
+            res = _montar(cod, ad_code, plataforma)
             if res:
                 break
     _manifesto_cache[chave] = (time.time(), res)

@@ -350,7 +350,7 @@ _drive_image_cache: dict[tuple[str, int], tuple[float, str]] = {}
 
 
 @router.get("/api/creative-media/{launch_code}/{ad_code}")
-def api_creative_media(launch_code: str, ad_code: str):
+def api_creative_media(launch_code: str, ad_code: str, plataforma: str = ""):
     """Manifesto de mídia do anúncio para o modal: imagem, quadros do carrossel ou vídeo (ver services/criativo_midia.py)."""
     from fastapi.responses import JSONResponse as _Json
     from frontend.services.criativo_midia import resolver
@@ -360,7 +360,7 @@ def api_creative_media(launch_code: str, ad_code: str):
     if not _CODIGO_AD_OK.match(ad_code) or (launch_code and not _CODIGO_AD_OK.match(launch_code)):
         return _Json({"ok": False, "error": "código inválido"}, status_code=400)
     try:
-        res = resolver(launch_code, ad_code)
+        res = resolver(launch_code, ad_code, plataforma)
     except Exception:
         logger.exception("Erro ao montar a mídia do criativo %s/%s", launch_code, ad_code)
         return _Json({"ok": False, "error": "falha ao montar a mídia"}, status_code=502)

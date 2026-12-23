@@ -160,7 +160,8 @@ window.openVideoModal = function (previewUrl, title, metrics, opts) {
   var ad = (opts.ad || (achado ? achado[0] : '') || '').toUpperCase();
   var launch = opts.launch || overlay.dataset.launch || '_';
   if (!ad) return;
-  fetch('/api/creative-media/' + encodeURIComponent(launch) + '/' + encodeURIComponent(ad), { credentials: 'same-origin' })
+  fetch('/api/creative-media/' + encodeURIComponent(launch) + '/' + encodeURIComponent(ad) +
+        (opts.plataforma ? '?plataforma=' + encodeURIComponent(opts.plataforma) : ''), { credentials: 'same-origin' })
     .then(function (r) { return r.ok ? r.json() : { ok: false }; })
     .then(function (d) {
       if (token !== BS_MODAL.token) return;               // o modal já foi fechado ou aberto em outro criativo
@@ -181,7 +182,7 @@ window.openVideoModalFromEl = function (el) {
     vendas: el.dataset.vendas, roas: el.dataset.roas, cpm: el.dataset.cpm,
     ctr: el.dataset.ctr, hook: el.dataset.hook, hold: el.dataset.hold, body: el.dataset.body
   };
-  window.openVideoModal(el.dataset.preview, el.dataset.title, metrics, { ad: el.dataset.ad, launch: el.dataset.launch });
+  window.openVideoModal(el.dataset.preview, el.dataset.title, metrics, { ad: el.dataset.ad, launch: el.dataset.launch, plataforma: el.dataset.plataforma });
 };
 window.closeVideoModal = function () {
   BS_MODAL.token++;

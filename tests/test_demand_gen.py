@@ -15,7 +15,9 @@ def base(monkeypatch):
         [{"customConversionGoal": {"conversionActions": ["customers/6482320788/conversionActions/2"]}}]
         if "FROM custom_conversion_goal" in q else
         [{"conversionAction": dict(name="PI", category="SUBMIT_LEAD_FORM", status="ENABLED")}]
-        if "FROM conversion_action" in q else [{"asset": {}}])
+        if "FROM conversion_action" in q else
+        [{"asset": {"resourceName": f"customers/{conta}/assets/77",
+                    "callToActionAsset": {"callToAction": "LEARN_MORE"}}}])
     aluno = d.P.ALUNOS_POR_PRODUTO["PI"]["google"]["6482320788"]
     monkeypatch.setattr(d, "_listas_google", lambda *a: {
         aluno: ("Alunos INSS", 50000), "8": ("Cadastrados [PI-JAN-27]", 50000),
@@ -43,6 +45,13 @@ def test_simulacao_sem_escrita_e_aceite_expira(base, capsys):
     dados = http.call_args.kwargs["json"]
     assert dados["validateOnly"] and not dados["partialFailure"]
     ops = dados["mutateOperations"]
+    ad = ops[-1]["adGroupAdOperation"]["create"]
+    assert ad["ad"]["demandGenVideoResponsiveAd"]["callToActions"] == [{"asset": "customers/6482320788/assets/77"}]
+    assert {v["assetAutomationType"]: v["assetAutomationStatus"]
+            for v in ad["adGroupAdAssetAutomationSettings"]} == {
+        "GENERATE_VERTICAL_YOUTUBE_VIDEOS": "OPTED_OUT",
+        "GENERATE_SHORTER_YOUTUBE_VIDEOS": "OPTED_OUT",
+        "GENERATE_LANDING_PAGE_PREVIEW": "OPTED_OUT"}
     assert ops[0]["campaignBudgetOperation"]["create"]["explicitlyShared"] is False
     assert ops[0]["campaignBudgetOperation"]["create"]["amountMicros"] == "100000000"
     assert ops[1]["campaignOperation"]["create"]["targetCpa"]["targetCpaMicros"] == "4300000"
@@ -123,6 +132,8 @@ def test_confirmacao_valida_antes_e_confere_depois(base, capsys):
     def buscar(conta, q):
         if "FROM conversion_goal_campaign_config" in q:
             return [{"conversionGoalCampaignConfig": {"customConversionGoal": "customers/6482320788/customConversionGoals/1"}}]
+        if "ad_group_ad.ad." in q or "ad_group_ad.ad_group_ad_asset_automation_settings" in q:
+            return [{"adGroupAd": dict(resultados[-1]["adGroupAdResult"], **ops[-1]["adGroupAdOperation"]["create"])}]
         if "FROM ad_group" in q:
             tipo = "adGroupAd" if "FROM ad_group_ad" in q else "adGroup"
             return [{tipo: dict(r[tipo+"Result"], status="PAUSED")} for r in resultados if tipo+"Result" in r]
@@ -133,7 +144,7 @@ def test_confirmacao_valida_antes_e_confere_depois(base, capsys):
     assert all(c.kwargs["tentativas"] == 1 for c in http.call_args_list)
     api._campanha.return_value["campaign"]["status"] = "ENABLED"
     with pytest.raises(ValueError, match="diária"):
-        d.conferir_criacao(api, p, resultados)
+        d.conferir_criacao(api, p, resultados, ops)
 
 
 def test_erro_politica_nao_envia(base, capsys):
@@ -148,3 +159,33 @@ def test_erro_politica_nao_envia(base, capsys):
         d.executar(api, p, chave)
     assert "TESTE" in exc.value.codigos
     assert all(c.kwargs["json"]["validateOnly"] for c in http.call_args_list)
+
+
+@pytest.mark.parametrize("falha", ["botao", "ausente", "ativa", "duplicada"])
+def test_releitura_divergente(base, falha):
+    api, p, _ = base
+    item = d.montar(api, p)[-1]["adGroupAdOperation"]["create"]
+    item["resourceName"] = "anuncio"
+    configs = item["adGroupAdAssetAutomationSettings"]
+    if falha == "botao":
+        item["ad"]["demandGenVideoResponsiveAd"]["callToActions"] = []
+    elif falha == "ausente":
+        configs.pop()
+    elif falha == "ativa":
+        configs[0]["assetAutomationStatus"] = "OPTED_IN"
+    else:
+        configs.append(configs[0])
+    api.buscar.side_effect = lambda *args: [{"adGroupAd": item}]
+    with pytest.raises(ValueError, match="Botão|GENERATE"):
+        d.conferir_videos(api, p["conta"], "1", {"anuncio": "customers/6482320788/assets/77"})
+
+
+def test_cta_da_conta_e_assinatura(base, capsys):
+    api, p, http = base
+    p["cta"] = "77"
+    d.executar(api, p)
+    chave = capsys.readouterr().out.split()[-1]
+    p["cta"] = "78"
+    with pytest.raises(ValueError, match="divergente"):
+        d.executar(api, p, chave)
+    assert http.call_count == 1

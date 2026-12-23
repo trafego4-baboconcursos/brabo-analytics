@@ -1392,3 +1392,89 @@ def test_replica_325_com_retomada(capsys):
     assert all(leituras[str(700 + i)] == 1 for i in range(13))
     assert api._enviar.call_count == 325
     assert "Conferidos 325 criados PAUSED 224 preservados 101" in capsys.readouterr().out
+
+
+def configurar_pbc(p, docs, formato):
+    e = pub.P.META_EXPERTS["felipe"]
+    data = datetime.fromisoformat(p["inicio"]).strftime("%d.%m.%y")
+    tag = {"imagem_alcance": "[imagem]", "reels": "[reels]", "video": ""}[formato]
+    p.update(lancamento="PBC-JAN-27", conta=e["conta"],
+             campanha=f"[MA][pré-qualificação][quente]{tag}[PBC-JAN-27][{data}]",
+             formato="imagem_alcance" if formato == "imagem_alcance" else "video",
+             posicionamento="reels" if formato == "reels" else "feed")
+    for cr in docs.values():
+        cr["account_id"] = e["conta"][4:]
+        oss = cr["object_story_spec"]
+        oss.update(page_id=e["page_id"], instagram_user_id=e["instagram_user_id"])
+        if formato != "imagem_alcance":
+            oss["video_data"] = dict(video_id="5", call_to_action=oss.pop("link_data")["call_to_action"])
+    return e
+
+
+@pytest.mark.parametrize("modo", ["ABO", "CBO"])
+@pytest.mark.parametrize("formato", ["imagem_alcance", "video", "reels"])
+def test_pbc_piloto_e_estrutura(modo, formato, capsys):
+    from scripts.ads import estrutura
+    for multi in (False, True):
+        if multi:
+            p, api, docs = estrutura_fake(modo)
+            if modo == "ABO":
+                p.update(total_diario="12.92", total_plano="12.92")
+                for g in p["conjuntos"]:
+                    g.update(diaria="6.46", diaria_plano="6.46")
+        else:
+            p = dict(plano_imagem(), modo=modo)
+            api, docs = cliente(p, imagem=True)
+        e = configurar_pbc(p, docs, formato)
+        executar = estrutura.executar if multi else pub.executar
+        executar(api, p)
+        previa = capsys.readouterr().out
+        assert all(str(e[k]) in previa for k in ("conta", "page_id", "instagram_user_id", "pixel_id"))
+        api._enviar.assert_not_called()
+        executar(api, p, confirmar=previa.split()[-1])
+        c, = [d for d in docs.values() if "objective" in d]
+        grupos = [d for d in docs.values() if "optimization_goal" in d]
+        assert len(grupos) == (2 if multi else 1)
+        assert ("daily_budget" in c) == (modo == "CBO")
+        for g in grupos:
+            if formato == "imagem_alcance":
+                assert c["objective"] == "OUTCOME_AWARENESS" and g["optimization_goal"] == "REACH"
+                assert g["targeting"]["facebook_positions"] == ["feed"]
+                assert g["targeting"]["instagram_positions"] == ["stream"]
+            else:
+                assert g["optimization_goal"] == "THRUPLAY"
+                assert g["promoted_object"]["page_id"] == e["page_id"]
+        assert all(d.get("status", "PAUSED") == "PAUSED" for d in docs.values())
+
+
+@pytest.mark.parametrize("erro", ["tag", "reels", "instagram", "conta"])
+def test_pbc_alcance_recusa_divergencia(erro):
+    p = plano_imagem()
+    api, docs = cliente(p, imagem=True)
+    configurar_pbc(p, docs, "imagem_alcance")
+    if erro == "tag":
+        p["campanha"] = p["campanha"].replace("[imagem]", "[imagem][alcance]")
+    elif erro == "reels":
+        p["posicionamento"] = "reels"
+    elif erro == "instagram":
+        docs["88"]["object_story_spec"]["instagram_user_id"] = "99"
+    else:
+        p["conta"] = pub.P.META_EXPERTS["mateus"]["conta"]
+    with pytest.raises(ValueError):
+        pub.executar(api, p)
+    api._enviar.assert_not_called()
+
+
+def test_renomear_pbc_previa(capsys):
+    from scripts.ads import manutencao
+    p = plano_imagem()
+    api, docs = cliente(p, imagem=True)
+    configurar_pbc(p, docs, "imagem_alcance")
+    docs["11"] = dict(id="11", name=p["campanha"], account_id=p["conta"][4:], status="PAUSED")
+    docs["33"] = dict(id="33", name="AD021 - antigo", campaign_id="11", adset_id="22",
+                      account_id=p["conta"][4:], status="PAUSED")
+    manutencao.executar(api, dict(acao="renomear", tipo="anuncio", id="33", conta=p["conta"],
+                                lancamento=p["lancamento"], campanha_id="11", conjunto_id="22",
+                                nome="AD021 - antigo", novo_nome="AD021 - revisado"))
+    assert "AD021 - revisado" in capsys.readouterr().out
+    api._enviar.assert_not_called()

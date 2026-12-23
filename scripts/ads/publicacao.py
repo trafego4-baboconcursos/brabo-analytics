@@ -1,4 +1,4 @@
-"""Piloto Meta pausado: video, imagem_trafego ou captacao_sem_anuncios (campanha e conjuntos).
+"""Piloto Meta pausado: video, imagem_trafego, imagem_alcance ou captacao_sem_anuncios (campanha e conjuntos).
 Prévia por padrão, uma campanha pausada por vez."""
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -13,7 +13,8 @@ from scripts.ads.verba import assinatura, centavos
 
 BR = timezone(timedelta(hours=-3))
 EXPERTS = {**P.EXPERT_POR_PREFIXO, "PBC": P.EXPERT_POR_PREFIXO["PBB"]}
-FORMATOS = ("video", "imagem_trafego")
+IMAGENS = ("imagem_trafego", "imagem_alcance")
+FORMATOS = ("video", *IMAGENS)
 CAMPOS = "id,account_id,name,status,objective,daily_budget"
 CONJUNTO = ("id,account_id,campaign_id,name,status,start_time,end_time,optimization_goal,"
             "billing_event,destination_type,promoted_object,targeting,daily_budget")
@@ -61,7 +62,14 @@ def montar(p):
     formato = p.get("formato", "video")
     exigir(formato in FORMATOS, "Formato inválido")
     trafego = formato == "imagem_trafego"
-    if trafego:
+    alcance = formato == "imagem_alcance"
+    if alcance:
+        exigir(p["posicionamento"] == "feed" and re.fullmatch(
+            r"\[MA\]\[pré-qualificação\]\[(?:frio|quente|específico)\]\[imagem\]\[" +
+            re.escape(codigo) + r"\]\[\d{2}\.\d{2}\.\d{2}\]", nome),
+            "PQ-4: imagem de alcance só no Feed, sem tag de objetivo")
+        exigir(urlsplit(p.get("url") or "").scheme == "https", "Imagem de alcance exige LP aprovada")
+    elif trafego:
         exigir(p["posicionamento"] in ("feed", "feed_story") and "[tráfego]" in nome.lower() and "[reels]" not in nome.lower(),
                "Imagem em tráfego exige posicionamento feed e a tag [tráfego] no nome")
         exigir(urlsplit(p.get("url") or "").scheme == "https", "Imagem em tráfego exige a URL aprovada da LP")
@@ -81,6 +89,9 @@ def montar(p):
                     special_ad_categories=[], buying_type="AUCTION", is_adset_budget_sharing_enabled=False)
     meta_conjunto = (dict(optimization_goal="LANDING_PAGE_VIEWS", destination_type="WEBSITE") if trafego else
                      dict(optimization_goal="THRUPLAY", destination_type="ON_VIDEO", promoted_object={"page_id": e["page_id"]}))
+    if alcance:
+        campanha["objective"] = "OUTCOME_AWARENESS"
+        meta_conjunto = dict(optimization_goal="REACH", destination_type="UNDEFINED")
     conjunto = dict(name=p["conjunto"], status="PAUSED", billing_event="IMPRESSIONS", **meta_conjunto,
                     targeting=alvo, start_time=inicio.isoformat(), end_time=fim.isoformat(),
                     daily_budget=str(verba), bid_strategy="LOWEST_COST_WITHOUT_CAP", **P.REGULACAO_BR)
@@ -104,6 +115,9 @@ def validar_criativo(p, cr, expert, *, existente=False, validar_posicionamentos=
         from scripts.ads.versoes import validar_peca
         exigir(p["posicionamento"] == "feed_story", "Confira os posicionamentos do conjunto")
         return validar_peca(p, cr, expert, thruplay=p.get("formato", "video") == "video", api=api)
+    if p.get("formato") == "imagem_alcance":
+        exigir(oss.get("instagram_user_id") == P.META_EXPERTS[expert]["instagram_user_id"],
+               "Confira o Instagram da imagem de alcance")
     if existente:
         e = P.META_EXPERTS[expert]
         exigir(oss.get("page_id") == e["page_id"]
@@ -126,17 +140,17 @@ def validar_criativo(p, cr, expert, *, existente=False, validar_posicionamentos=
         for item in [link, *cards]:
             destino = ((item.get("call_to_action") or {}).get("value") or {}).get("link")
             exigir(not destino or destino == p.get("url"), "CTA divergente")
-    elif p.get("formato") == "imagem_trafego":
+    elif p.get("formato") in IMAGENS:
         link_data = oss.get("link_data") or {}
         exigir(not cr.get("asset_feed_spec") and not oss.get("video_data") and not link_data.get("child_attachments")
                and oss.get("page_id") == P.META_EXPERTS[expert]["page_id"] and link_data.get("image_hash"),
                "Este piloto requer uma única imagem da Página")
-        exigir(p.get("url") and p.get("usa_comentarios") is False, "Imagem em tráfego usa LP, sem fluxo de comentários")
+        exigir(p.get("url") and p.get("usa_comentarios") is False, "Imagem usa LP, sem fluxo de comentários")
     else:
         exigir(not cr.get("asset_feed_spec"), "Este piloto requer um único vídeo")
         exigir(oss.get("page_id") == P.META_EXPERTS[expert]["page_id"] and (oss.get("video_data") or {}).get("video_id"),
                "Página ou vídeo divergente")
-    exigir(p.get("cta_validado") is not False or (p.get("formato") == "imagem_trafego" and not existente), "CTA não conferido")
+    exigir(p.get("cta_validado") is not False or (p.get("formato") in IMAGENS and not existente), "CTA não conferido")
     exigir(p.get("revisao_criativo", "").strip(), "Falta referência da revisão humana da peça e Página")
     historico = p.get("historico_revisao")
     exigir(historico in ("sem_reprovacao", "corrigida") and p.get("fonte_revisao", "").strip(),
@@ -158,7 +172,7 @@ def validar_criativo(p, cr, expert, *, existente=False, validar_posicionamentos=
                "Sem LP, valide a entrega da automação no mesmo post")
     exigir(isinstance(p.get("usa_comentarios"), bool) and (p.get("url") or p["usa_comentarios"]),
            "Confirme o fluxo de comentários")
-    if p.get("formato") == "imagem_trafego" and not existente:
+    if p.get("formato") in IMAGENS and not existente:
         cta = (oss.get("link_data") or {}).get("call_to_action") or {}
         exigir(cta.get("type") and (cta.get("value") or {}).get("link") == p["url"], "CTA divergente")
     else:
@@ -238,6 +252,12 @@ def validar_anuncio_lido(a, p, sid, aid, expert, ativos=()):
     return a["effective_status"]
 
 
+def mostrar_identidade(expert, campanha):
+    e = P.META_EXPERTS[expert]
+    print(campanha["objective"], "conta", e["conta"], "página", e["page_id"],
+          "Instagram", e["instagram_user_id"], "pixel", e["pixel_id"])
+
+
 def executar(api, p, ids=None, confirmar=None, retomar=None):
     exigir(not (ids and retomar), "Separe retomada e ativação")
     expert, camp, grupo = montar(p)
@@ -272,6 +292,7 @@ def executar(api, p, ids=None, confirmar=None, retomar=None):
         exigir(not any(x["name"] == camp["name"] for x in api.campanhas(p["conta"], p["lancamento"])),
                "Nome já existente. Reconcilie os IDs antes de criar")
     chave = assinatura([p, ids, camp, grupo, cr, retomar, base if retomar else None])
+    mostrar_identidade(expert, camp)
     print("Orçamento", p.get("modo", "CBO"))
     print("Ativar" if ids else "Retomar pausado" if retomar else "Criar piloto pausado", p["conta"], camp["name"], grupo["name"],
           p["anuncio"], p["diaria"], p["inicio"], p["fim"], p.get("url") or p["post_testado"])

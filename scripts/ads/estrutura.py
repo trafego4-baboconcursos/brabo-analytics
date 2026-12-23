@@ -339,6 +339,7 @@ def executar(api, p, cid=None, confirmar=None, arquivo=None):
         exigir(horario(p["inicio"]) > datetime.now(pub.BR), "Agende o início dos novos conjuntos")
     if fonte:
         print("Origem", p["origem"], p["nome_origem"], p["objetivo_origem"], "Destino", camp["objective"])
+    pub.mostrar_identidade(expert, camp)
     print("Novos itens PAUSED", p["conta"], camp["name"], cid or "nova", p["modo"],
           p["total_vitalicio"] if vitalicio else p["total_diario"], "total" if vitalicio else "por dia",
           p["inicio"], p["fim"], p["orcamento_ref"])

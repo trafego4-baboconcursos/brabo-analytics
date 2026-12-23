@@ -77,10 +77,28 @@ def publico(p, grupo, listas, produto):
     return dict(dimensions=dimensoes, exclusionDimension={"exclusions": [lista(i) for i in exc]})
 
 
+AUTOMACOES_VIDEO = ("GENERATE_VERTICAL_YOUTUBE_VIDEOS", "GENERATE_SHORTER_YOUTUBE_VIDEOS",
+                    "GENERATE_LANDING_PAGE_PREVIEW")
+
+
+def botao_video(api, conta, cta):
+    filtro = "" if cta == "LEARN_MORE" else f" AND asset.id={identificador(cta)}"
+    rows = api.buscar(conta, """SELECT asset.resource_name, asset.call_to_action_asset.call_to_action
+        FROM asset WHERE asset.type = 'CALL_TO_ACTION'
+        AND asset.call_to_action_asset.call_to_action = 'LEARN_MORE'""" + filtro + " ORDER BY asset.id LIMIT 1")
+    exigir(len(rows) == 1, "Botão Saiba mais ausente na conta")
+    asset = rows[0]["asset"]
+    ref = asset["resourceName"]
+    numero = ref.split("/")[-1]
+    exigir(ref == recurso(conta, "assets", numero) and cta in ("LEARN_MORE", numero)
+           and asset["callToActionAsset"]["callToAction"] == "LEARN_MORE", "Botão Saiba mais divergente")
+    return ref
+
+
 def montar(api, p):
     exigir(not set(p) - {"conta", "lancamento", "campanha", "inicio", "fim", "meta_id", "acao_id",
                           "acao_nome", "orcamento_ref", "diaria", "diaria_plano", "cpa", "canal", "revisao",
-                          "empresa", "logo_id", "grupos", "anuncios", "utm_campanha"}, "Campo de campanha inesperado")
+                          "empresa", "logo_id", "grupos", "anuncios", "utm_campanha", "cta"}, "Campo de campanha inesperado")
     produto = conferir_base(api, p)
     conta, nome = p["conta"], p["campanha"]
     inicio, fim = horario(p["inicio"]), horario(p["fim"])
@@ -133,6 +151,9 @@ def montar(api, p):
     def imagem(i):
         return {"asset": recurso(conta, "assets", i)}
 
+    tem_video = any(a.get("videos") for a in p["anuncios"])
+    exigir(tem_video or "cta" not in p, "O campo cta é exclusivo de vídeo")
+    botao = botao_video(api, conta, p.get("cta", "LEARN_MORE")) if tem_video else None
     anuncios = {}
     for a in p["anuncios"]:
         exigir(not set(a) - {"nome", "url", "utm", "titulos", "descricoes", "videos", "titulos_longos",
@@ -151,7 +172,8 @@ def montar(api, p):
                    and len(set(a["videos"])) == len(a["videos"]), "Confira vídeos e títulos longos")
             if p["canal"] == "shorts":
                 exigir(a.get("vertical_conferido") is True, "Confira vídeo vertical para Shorts")
-            conteudo.update(videos=[video(yt, a["nome"]) for yt in a["videos"]],
+            conteudo.update(callToActions=[{"asset": botao}],
+                            videos=[video(yt, a["nome"]) for yt in a["videos"]],
                             businessName={"text": p["empresa"]},
                             longHeadlines=[{"text": t} for t in a["titulos_longos"]])
             ad["demandGenVideoResponsiveAd"] = conteudo
@@ -183,7 +205,12 @@ def montar(api, p):
         for idioma in P.IDIOMAS_GOOGLE:
             criar("adGroupCriterion", dict(adGroup=gid, language={"languageConstant": idioma}))
         for ad in anuncios.values():
-            criar("adGroupAd", dict(adGroup=gid, ad=ad, status="PAUSED"))
+            item = dict(adGroup=gid, ad=ad, status="PAUSED")
+            if "demandGenVideoResponsiveAd" in ad:
+                item["adGroupAdAssetAutomationSettings"] = [
+                    {"assetAutomationType": tipo, "assetAutomationStatus": "OPTED_OUT"}
+                    for tipo in AUTOMACOES_VIDEO]
+            criar("adGroupAd", item)
     return ops
 
 
@@ -206,7 +233,29 @@ def _lote(api, conta, ops, *, validar):
     return r.json().get("mutateOperationResponses", [])
 
 
-def conferir_criacao(api, p, resultados):
+def conferir_videos(api, conta, cid, esperados):
+    if not esperados:
+        return
+    campos = ("ad_group_ad.ad.demand_gen_video_responsive_ad.call_to_actions",
+              "ad_group_ad.ad_group_ad_asset_automation_settings")
+    for campo in campos:
+        rows = api.buscar(conta, f"SELECT ad_group_ad.resource_name, {campo} FROM ad_group_ad WHERE campaign.id={cid}")
+        lidos = {r["adGroupAd"]["resourceName"]: r["adGroupAd"] for r in rows}
+        for ref, botao in esperados.items():
+            exigir(ref in lidos, f"Vídeo ausente na releitura: {ref}")
+            anuncio = lidos[ref]
+            if campo == campos[0]:
+                video = anuncio.get("ad", {}).get("demandGenVideoResponsiveAd", {})
+                exigir([v.get("asset") for v in video.get("callToActions", [])] == [botao],
+                       f"Botão Saiba mais divergente: {ref}")
+            else:
+                configs = anuncio.get("adGroupAdAssetAutomationSettings", [])
+                for tipo in AUTOMACOES_VIDEO:
+                    exigir([v.get("assetAutomationStatus") for v in configs if v.get("assetAutomationType") == tipo]
+                           == ["OPTED_OUT"], f"Confira {tipo} em {ref}")
+
+
+def conferir_criacao(api, p, resultados, ops):
     conta = p["conta"]
     def recursos(tipo):
         return {r[tipo+"Result"]["resourceName"] for r in resultados if tipo+"Result" in r}
@@ -229,6 +278,14 @@ def conferir_criacao(api, p, resultados):
         exigir(len(linhas) == quantidade and all(r[tipo]["status"] == "PAUSED" for r in linhas)
                and {r[tipo]["resourceName"] for r in linhas} == recursos(tipo), f"Confira IDs e status de {tipo}")
 
+    videos = {}
+    for op, resultado in zip(ops, resultados, strict=True):
+        ad = op.get("adGroupAdOperation", {}).get("create", {}).get("ad", {})
+        if "demandGenVideoResponsiveAd" in ad:
+            ref = resultado["adGroupAdResult"]["resourceName"]
+            videos[ref] = ad["demandGenVideoResponsiveAd"]["callToActions"][0]["asset"]
+    conferir_videos(api, conta, cid, videos)
+
 
 def executar(api, p, confirmar=None):
     ops = montar(api, p)
@@ -238,6 +295,12 @@ def executar(api, p, confirmar=None):
     print("Meta", p["meta_id"], "ação", p["acao_id"], "logo", p["logo_id"], p["empresa"], p["orcamento_ref"])
     print("PAUSED", p["conta"], p["campanha"], p["inicio"], p["fim"], p["canal"], p["acao_nome"],
           "diária", p["diaria"], "CPA", p["cpa"], "anúncios por grupo", len(p["anuncios"]))
+    for op in ops:
+        ad = op.get("adGroupAdOperation", {}).get("create", {}).get("ad", {})
+        if "demandGenVideoResponsiveAd" in ad:
+            print("Saiba mais", ad["demandGenVideoResponsiveAd"]["callToActions"][0]["asset"],
+                  "OPTED_OUT", *AUTOMACOES_VIDEO)
+            break
     for grupo in p["grupos"]:
         print("Grupo", grupo)
     for ad in p["anuncios"]:
@@ -251,7 +314,7 @@ def executar(api, p, confirmar=None):
     exigir(len(resultados) == len(ops), "Reconcilie os IDs antes de repetir")
     for resultado in resultados:
         print(next(iter(resultado.values()))["resourceName"])
-    conferir_criacao(api, p, resultados)
+    conferir_criacao(api, p, resultados, ops)
     print("Campanha, grupos e anúncios conferidos por ID, todos pausados.")
 
 

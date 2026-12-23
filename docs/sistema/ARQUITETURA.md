@@ -5,6 +5,7 @@ status: vigente
 atualizado: 2026-12-23
 responde:
   - "por que a miniatura do criativo abre um video do youtube no lugar do anuncio do meta"
+  - "por que video que so roda no youtube aparece sem miniatura no analytics"
   - "como gerar token do ga4 com permissao de edicao"
   - "onde fica o monitor de boas-vindas no dia de abertura do carrinho"
   - "por que codigo_sck e codigo_src da hotmart estao vazios"
@@ -3170,3 +3171,5 @@ scripts/comparar_etapas.py consulta o calendário operacional e as tabelas diár
 **Regra atual.** Linha do Google envia `data-plataforma="google"`, que vira `?plataforma=google` em `/api/creative-media`, e recebe só o vídeo do Google. Nas demais linhas, o YouTube só entra se o nome completo do anúncio for igual ao do Meta, ou se o anúncio não existir no Meta. Tabela nova de anúncios do Google precisa levar esse atributo. Em `/pre-qualificacao` e `/google`, a miniatura da linha do Google vem do próprio vídeo.
 
 **Dependência.** O vídeo do anúncio do Meta toca pelo Drive (`launch_config.drive_folder_url`). Sem a pasta cadastrada, o modal mostra só a imagem estática do Meta.
+
+**Anúncio que só existe no Google (23/12/26).** `drive_thumbnails` só tem Meta e Drive. AD200, AD201 e AD202 da pré-quali do PI-JAN-27 tinham gasto e `video_id` no banco, mas não apareciam fora da `/pre-qualificacao`. `/criativos` ficava vazia enquanto não houvesse anúncio de Captação (o bloco de pré-quali estava dentro de `ov.rows`) e `/google` e `/meta` só mostravam pré-quali na Black; as três condições foram abertas. Onde o bloco aparecia, a miniatura vinha vazia, inclusive no Debriefing. Agora `bloco_criativos` e `thumb_td(ad_code, extra, video_id)` usam a miniatura e o player do `video_id`. Em `/pre-qualificacao` e `/google` o vídeo abre no modal, em vez de link para fora. Testes: `tests/test_miniatura_youtube.py`.

@@ -1891,7 +1891,7 @@ html.bs-slides .aula-thumb:hover img { transform: none; }
         <tbody>
           {% for a in dbf.preq_top_ads.google %}
           <tr>
-            {{ thumb_td(a.ad_code, {"gasto": a.gasto | brl, "leads": a.leads | num, "cpl": a.cpl | brl, "plataforma": "google"}) }}
+            {{ thumb_td(a.ad_code, {"gasto": a.gasto | brl, "leads": a.leads | num, "cpl": a.cpl | brl, "plataforma": "google"}, a.video_id) }}
             <td>{{ ad_label(a.ad_code, a.nome) }}{% if a.antigo %} <span class="ldt-pct">(antigo)</span>{% endif %}</td>
             <td class="num">{{ a.gasto | brl }}</td>
             <td class="num">{{ a.leads | num }}</td>

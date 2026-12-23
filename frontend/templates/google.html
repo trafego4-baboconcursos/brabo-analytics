@@ -140,9 +140,9 @@
 
     {# ── Black: Aquecimento, Base Forte e Black Vitalícia ──────────────
        Os três grupos que o time opera como etapas distintas. Fora da Black
-       `google_trilha_blocos` vem vazio e nada abaixo é renderizado. #}
+       `google_trilha_blocos` vem vazio e só a Pré-Qualificação aparece. #}
     {% set ovb = creative_overview %}
-    {% if ovb and ovb.google_trilha_blocos %}
+    {% if ovb and (ovb.google_trilha_blocos or ovb.google_prequali_rows) %}
     {% from "_macros_criativos.html" import bloco_criativos with context %}
 
     {% if ovb.google_prequali_rows %}
@@ -383,7 +383,7 @@
               <td class="numero">{{ loop.index }}</td>
               <td style="max-width:320px;overflow:hidden;padding:6px 10px;">
                 <div style="display:flex;align-items:center;gap:10px;">
-                  {% if td %}
+                  {% if td or c.video_id %}
                   <img src="{{ 'https://i.ytimg.com/vi/' ~ c.video_id ~ '/mqdefault.jpg' if c.video_id else td.thumb }}" alt="{{ c.ad_code }}"
                        style="width:72px;height:48px;object-fit:cover;border-radius:5px;border:1px solid var(--bs-border);cursor:pointer;flex-shrink:0;"
                        data-preview="{{ 'https://www.youtube.com/embed/' ~ c.video_id if c.video_id else td.preview }}" data-title="{{ c.ad_code }}" data-plataforma="google"
@@ -395,12 +395,6 @@
                        data-body="{{ '%.2f'|format(c.body_rate) | replace('.', ',') }}"
                        onclick="openVideoModalFromEl(this)"
                        onerror="this.src='/assets/placeholder-ad.png';this.onerror=null;">
-                  {% elif c.video_id %}
-                  <a href="https://youtu.be/{{ c.video_id }}" target="_blank" rel="noopener" style="flex-shrink:0;">
-                    <img src="https://img.youtube.com/vi/{{ c.video_id }}/mqdefault.jpg" alt="{{ c.ad_code }}"
-                         style="width:72px;height:48px;object-fit:cover;border-radius:5px;border:1px solid var(--bs-border);"
-                         onerror="this.src='/assets/placeholder-ad.png';this.onerror=null;">
-                  </a>
                   {% else %}
                   <div style="width:72px;height:48px;border-radius:5px;border:1px dashed var(--bs-border-s);background:var(--bs-accent-bg);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
                     <i class="ti ti-photo" style="color:var(--bs-ink-subtle);font-size:20px"></i>

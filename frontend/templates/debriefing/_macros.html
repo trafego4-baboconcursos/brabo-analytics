@@ -45,9 +45,10 @@
    `{% from "_macros_platform.html" import plat_badge %}`. #}
 
 {% macro thumb_th() %}{% if has_thumbs %}<th style="width:72px"></th>{% endif %}{% endmacro %}
-{% macro thumb_td(ad_code, extra={}) %}
+{# video_id: anúncio do Google — miniatura e player do próprio vídeo, que não existe em drive_thumbnails #}
+{% macro thumb_td(ad_code, extra={}, video_id=None) %}
   {% if has_thumbs %}
   {% set td = drive_thumbnails.get(ad_code) %}
-  <td style="padding:4px 6px">{% if td %}<img src="{{ td.thumb }}" data-preview="{{ td.preview }}" data-title="{{ ad_code }}"{% for k, v in extra.items() %} data-{{ k }}="{{ v }}"{% endfor %} onclick="openVideoModalFromEl(this)" style="width:64px;height:42px;object-fit:cover;border-radius:4px;cursor:pointer;display:block" loading="lazy" onerror="this.style.display='none'">{% endif %}</td>
+  <td style="padding:4px 6px">{% if td or video_id %}<img src="{{ 'https://i.ytimg.com/vi/' ~ video_id ~ '/mqdefault.jpg' if video_id else td.thumb }}" data-preview="{{ 'https://www.youtube.com/embed/' ~ video_id if video_id else td.preview }}" data-title="{{ ad_code }}"{% for k, v in extra.items() %} data-{{ k }}="{{ v }}"{% endfor %} onclick="openVideoModalFromEl(this)" style="width:64px;height:42px;object-fit:cover;border-radius:4px;cursor:pointer;display:block" loading="lazy" onerror="this.style.display='none'">{% endif %}</td>
   {% endif %}
 {% endmacro %}

@@ -153,9 +153,9 @@
 
     {# ── Black: Aquecimento, Base Forte e Black Vitalícia ──────────────
        Os três grupos que o time opera como etapas distintas. Fora da Black
-       `trilha_blocos` vem vazio e nada abaixo é renderizado. #}
+       `meta_trilha_blocos` vem vazio e só a Pré-Qualificação aparece. #}
     {% set ovb = creative_overview %}
-    {% if ovb and ovb.meta_trilha_blocos %}
+    {% if ovb and (ovb.meta_trilha_blocos or ovb.meta_prequali_rows) %}
     {% from "_macros_criativos.html" import bloco_criativos with context %}
 
     {% if ovb.meta_prequali_rows %}

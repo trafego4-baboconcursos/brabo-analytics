@@ -404,7 +404,7 @@
             <tr class="{{ 'top3' if loop.index <= 3 else '' }}">
               {% if mostra_thumb %}
               <td style="padding:4px 6px;">
-                {% if td %}
+                {% if td or a.video_id %}
                 <img src="{{ 'https://i.ytimg.com/vi/' ~ a.video_id ~ '/mqdefault.jpg' if a.video_id else td.thumb }}" alt="{{ a.ad_code }}"
                      data-preview="{{ 'https://www.youtube.com/embed/' ~ a.video_id if a.video_id else td.preview }}" data-title="{{ a.ad_code }}" data-plataforma="google"
                      data-gasto="{{ a.gasto | brl }}" data-leads="{{ a.leads | num }}"
@@ -416,12 +416,6 @@
                      class="thumb-criativo"
                      onclick="openVideoModalFromEl(this)"
                      onerror="this.style.display='none'">
-                {% elif a.video_id %}
-                <a href="https://www.youtube.com/watch?v={{ a.video_id }}" target="_blank" rel="noopener" title="Abrir no YouTube">
-                  <img src="https://i.ytimg.com/vi/{{ a.video_id }}/mqdefault.jpg" alt="{{ a.ad_code }}" loading="lazy"
-                       class="thumb-criativo"
-                       onerror="this.style.display='none'">
-                </a>
                 {% else %}
                 <div class="thumb-criativo thumb-criativo-vazia">
                   <i class="ti ti-photo-off" style="color:var(--bs-ink-subtle);font-size:16px"></i>

@@ -703,6 +703,16 @@
       </div>
     </div>
     {% endif %}
+    {% elif not e_black and ov.prequali_rows %}
+    {# Lançamento ainda sem anúncio de Captação: sem este ramo a página ficava vazia durante a Pré-Quali.
+       Uma tabela por plataforma porque o mesmo ADxxx pode ser outro criativo no Meta e no Google. #}
+    {% set nota_pq = "O lançamento ainda não tem anúncio de Captação; o ranking com vendas aparece quando ela começar. Campanha de envolvimento, então a métrica que importa é vídeo (view), não lead." %}
+    {% if ov.google_prequali_rows %}
+    {{ bloco_criativos(ov.google_prequali_rows, "YouTube — " ~ ov.etapa_pq, ov.etapa_pq, nota_pq, modo='video', plataforma='Google') }}
+    {% endif %}
+    {% if ov.meta_prequali_rows %}
+    {{ bloco_criativos(ov.meta_prequali_rows, "Meta — " ~ ov.etapa_pq, ov.etapa_pq, nota_pq, modo='video', plataforma='Meta') }}
+    {% endif %}
     {% endif %}
 
     {% endif %}

@@ -38,23 +38,42 @@ class MetaReplicacao(meta.Meta):
         resp.raise_for_status()
         cabecalho = resp.headers.get("x-app-usage")
         if not cabecalho:
-            # Algumas respostas não trazem a cota. Consulte sem repetir a operação.
-            consulta = meta._http("GET", f"{self.base}/me", params={"access_token": self.token,
-                                  "fields": "id"}, timeout=30, tentativas=1)
-            cabecalho = consulta.headers.get("x-app-usage") if consulta.ok else None
+            # Evite uma sondagem extra por campo quando a plataforma omite o cabeçalho.
+            if time.monotonic() < getattr(self, "_cota_valida_ate", 0):
+                return dados
+            cabecalho = self._sondar()
+        uso = self._uso(cabecalho)
+        if uso >= 80:
+            # Preserve a resposta pronta. Durante a espera consulte somente a cota.
+            for _ in range(12):
+                print(f"cota em {uso}%. Aguardando 5 minutos.", flush=True)
+                time.sleep(300)
+                uso = self._uso(self._sondar())
+                if uso < 80:
+                    break
+            else:
+                raise ValueError("Espera encerrada. Retome com nova prévia.")
+        self._cota_valida_ate = time.monotonic() + 30
+        return dados
+
+    def _sondar(self):
+        consulta = meta._http("GET", f"{self.base}/me", params={"access_token": self.token,
+                              "fields": "id"}, timeout=30, tentativas=1)
+        return consulta.headers.get("x-app-usage") if consulta.ok else None
+
+    @staticmethod
+    def _uso(cabecalho):
         try:
             uso = json.loads(cabecalho or "{}")["call_count"]
             if type(uso) not in (float, int) or not 0 <= uso <= 100:
                 raise ValueError()
         except (KeyError, TypeError, ValueError):
             raise Cota("cota indisponível") from None
-        if uso >= 60:
-            raise Cota(f"cota em {uso}%")
-        return dados
+        return uso
 
 
 def consultar(ler):
-    """Recomeça somente a leitura, inclusive o destino completo após uma espera."""
+    """Repetição limitada a leituras. Nunca reenvia um POST."""
     for tentativa in range(13):
         try:
             return ler()
@@ -85,26 +104,57 @@ def localizar(ads, p, sid):
     return aid
 
 
+def conjunto(api, sid, *, origem=False):
+    """Uma leitura por conjunto. Se a expansão vier paginada, nunca use só a primeira página."""
+    campos = "id,account_id,campaign_id,name,status" if origem else (
+        pub.CONJUNTO + ",lifetime_budget,campaign{" + pub.CAMPOS + ",lifetime_budget}")
+    anuncio = CAMPOS
+    if origem:
+        anuncio = CAMPOS.replace("creative{id}", "creative{" + pub.CRIATIVO + "}")
+    try:
+        obj = dict(api.get(sid, fields=campos + ",ads.limit(100){" + anuncio + "}"))
+    except meta.MetaErro as erro:
+        if erro.code not in (1, 100):
+            raise
+        # Alguns objetos recusam expansão. A alternativa continua por conjunto.
+        obj = dict(api.get(sid, fields=campos.split(",campaign{")[0]))
+        anuncio = CAMPOS
+    pagina = obj.pop("ads", None)
+    if pagina is None or pagina.get("paging", {}).get("next"):
+        ads = api.anuncios(sid, campos=anuncio)
+    else:
+        exigir(isinstance(pagina.get("data"), list), f"Inventário incompleto no conjunto {sid}")
+        ads = pagina["data"]
+    return obj, sorted(ads, key=lambda a: a["id"])
+
+
 def destino(api, p):
-    c, s = v.destino(api, p)
-    ads = sorted(api.anuncios(p["conjunto_id"], campos=CAMPOS), key=lambda a: a["id"])
+    s, ads = conjunto(api, p["conjunto_id"])
+    c = s.pop("campaign", None)
+    if c is None:
+        c = api.get(p["campanha_id"], fields=pub.CAMPOS + ",lifetime_budget")
     return c, s, ads
 
 
-def inventario(api, grupo):
+def inventario(api, grupo, origens):
     p = grupo[0]
     origem = p["origem_id"]
-    piloto = api.get(origem, fields="id,account_id,campaign_id,name,status")
+    if origem not in origens:
+        origens[origem] = consultar(lambda: conjunto(api, origem, origem=True))
+        for ad in origens[origem][1]:
+            cr = ad["creative"]
+            if cr.get("object_story_spec") and cr.get("account_id"):
+                api._memo_versoes.setdefault(("criativo", cr["id"]), cr)
+    piloto, modelo = origens[origem]
     exigir(piloto["id"] == origem and piloto["campaign_id"] == p["campanha_id"]
            and "act_" + piloto["account_id"] == p["conta"] and piloto["status"] in ("ACTIVE", "PAUSED")
            and re.match(r"^00\b", piloto["name"]), "Origem deve ser o 00 da mesma campanha")
-    modelo = api.anuncios(origem, campos=CAMPOS)
     fontes = []
     for item in grupo:
         aid = localizar(modelo, item, origem)
         exigir(aid, f"Anúncio ausente no 00: {item['anuncio']}")
         fontes.append(aid)
-    c, s, ads = destino(api, p)
+    c, s, ads = consultar(lambda: destino(api, p))
     return c, s, fontes, ads
 
 
@@ -143,11 +193,36 @@ def executar(api, plano, confirmar=None):
         api._memo_versoes = None
 
 
+def carregar_videos(api, grupo):
+    """Carrega metadados em lote apenas para vídeos copiados com IDs diferentes."""
+    cache = api._memo_versoes
+    ids = set()
+    for p in grupo:
+        if "video_posicionamentos" not in p:
+            continue
+        cr = cache.get(("criativo", p["creative_id"]), {})
+        videos = (cr.get("asset_feed_spec") or {}).get("videos", [])
+        if not videos:
+            continue
+        origem = {identificador(p["video_posicionamentos"][k]) for k in ("feed_id", "story_id")}
+        reais = {identificador(v["video_id"]) for v in videos}
+        ids.update(origem ^ reais)
+    faltam = sorted(i for i in ids if ("formato_video", i) not in cache)
+    for inicio in range(0, len(faltam), 20):
+        lote = faltam[inicio:inicio + 20]
+        dados = consultar(lambda: api.get("", ids=",".join(lote), fields="id,length,format"))
+        for vid in lote:
+            exigir(dados.get(vid, {}).get("id") == vid, f"Metadados ausentes para o vídeo {vid}")
+            cache["formato_video", vid] = dados[vid]
+
+
 def _replicar(api, plano, grupos, confirmar):
-    bases, feitos, pecas = {}, {}, []
+    bases, feitos, pecas, origens, inicio = {}, {}, [], {}, {}
     for sid, grupo in grupos.items():
-        c, s, fontes, ads = consultar(lambda: inventario(api, grupo))
+        inicio[sid] = time.monotonic()
+        c, s, fontes, ads = inventario(api, grupo, origens)
         bases[sid] = (c, s, fontes, resumir(ads))
+        carregar_videos(api, grupo)
         for p in grupo:
             aid = localizar(ads, p, sid)
             if aid:
@@ -167,43 +242,42 @@ def _replicar(api, plano, grupos, confirmar):
     exigir(chave == confirmar, "Prévia alterada. Confira os IDs e os faltantes.")
     novos = set()
     for sid, grupo in grupos.items():
-        c, s, fontes, esperado = bases[sid]
-        primeiro = True
-        for p in grupo:
-            k = sid, p["creative_id"]
-            if k in feitos:
-                continue
-            if primeiro:
-                atual, alvo, origem, ads = consultar(lambda: inventario(api, grupo))
-                exigir(origem == fontes, "Piloto alterado")
-                primeiro = False
-            else:
-                atual, alvo, ads = consultar(lambda: destino(api, p))
+        c, s, _, esperado = bases[sid]
+        faltam = [p for p in grupo if (sid, p["creative_id"]) not in feitos]
+        if not faltam:
+            print("Conferido", sid, len(grupo), "já existentes", flush=True)
+            continue
+        # Após espera pela cota, o inventário de um destino pendente pode estar antigo.
+        if time.monotonic() - inicio[sid] >= 300:
+            atual, alvo, ads = consultar(lambda: destino(api, grupo[0]))
             exigir((atual, alvo, resumir(ads)) == (c, s, esperado),
-                   f"Base alterada antes do envio ao conjunto {sid}")
-            v.ler(api, p, base=(atual, alvo, ads))
-            expert = v.contexto(p)
-            print("Enviando", sid, p["anuncio"], k[1], flush=True)
+                   f"Base alterada durante espera, conjunto {sid}")
+        print("Enviando conjunto", sid, len(faltam), "anúncios", flush=True)
+        for p in faltam:
+            cr = p["creative_id"]
             try:
-                aid = api._criar_anuncio_pausado(p["conta"], sid, p["anuncio"], k[1], expert)
+                aid = identificador(api._criar_anuncio_pausado(
+                    p["conta"], sid, p["anuncio"], cr, v.contexto(p)))
             except (requests.ConnectionError, requests.Timeout):
-                # Um POST pode ter sido aceito. Só retome se o ID novo for inequívoco.
-                depois = consultar(lambda: destino(api, p))[2]
+                # Única exceção à conferência em lote: POST sem resposta. Nunca repita.
+                atual, alvo, depois = consultar(lambda: destino(api, p))
                 aid = localizar(depois, p, sid)
                 exigir(aid, f"Envio incerto no conjunto {sid}. Reconcilie antes de repetir.")
+                exigir((atual, alvo, resumir([a for a in depois if a["id"] != aid])) == (c, s, esperado)
+                       and next(a["status"] for a in depois if a["id"] == aid) == "PAUSED",
+                       f"Base alterada durante recuperação de {sid}")
                 print("Recuperado por ID", aid, flush=True)
             print("Criado", aid, "no conjunto", sid, flush=True)
-            consultar(lambda: pub.conferir_anuncio(api, p, sid, aid, expert))
-            feitos[k] = aid
+            feitos[sid, cr] = aid
             novos.add(aid)
-            esperado.append((aid, p["anuncio"], "PAUSED", k[1]))
+            esperado.append((aid, p["anuncio"], "PAUSED", cr))
             esperado.sort()
-    for sid, grupo in grupos.items():
-        c, s, fontes, ads = consultar(lambda: inventario(api, grupo))
-        exigir((c, s, fontes, resumir(ads)) == bases[sid], f"Confira alterações no conjunto {sid}")
+        atual, alvo, ads = consultar(lambda: destino(api, grupo[0]))
+        exigir((atual, alvo, resumir(ads)) == (c, s, esperado),
+               f"Base alterada ou lote incompleto no conjunto {sid}. Reconcilie antes de repetir.")
         for p in grupo:
             exigir(localizar(ads, p, sid) == feitos[sid, p["creative_id"]], f"Confira o conjunto {sid}")
-        print("Conferido", sid, len(grupo), "anúncios do plano")
+        print("Conferido", sid, len(grupo), "anúncios do plano", flush=True)
     print("Conferidos", total, "criados PAUSED", len(novos), "preservados", total - len(novos))
 
 

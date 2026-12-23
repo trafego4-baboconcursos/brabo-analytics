@@ -90,7 +90,8 @@ def _evidencia_video(api, vid):
     import requests
     from PIL import Image
 
-    dados = api.get(identificador(vid), fields="id,length,format")
+    dados = memo(api, ("formato_video", identificador(vid)),
+                 lambda: api.get(vid, fields="id,length,format"))
     exigir(dados.get("id") == vid and dados.get("length") and dados.get("format"),
            f"Sem evidência para o vídeo {vid}")
     formato = max(dados["format"], key=lambda f: f["width"] * f["height"])

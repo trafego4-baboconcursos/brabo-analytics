@@ -1,0 +1,19 @@
+{
+  "lancamento": "PI-JAN-27",
+  "descricao": "Remarketing Lembrete Google (Demand Gen), curva do PI-JAN-26: diária de R$ 165 em 2027-01-06. Campanha criada pausada em 30/12; o plano só ajusta a verba, não ativa.",
+  "aplicar_em": "2027-01-06",
+  "total_aprovado": 165.0,
+  "campanhas": [
+    {
+      "plataforma": "google",
+      "conta": "6482320788",
+      "id": "24683834822",
+      "nome": "[GA][lembrete][PI-JAN-27][04.01.27]",
+      "valor": 165.0,
+      "valor_atual": 180.0,
+      "status": "ENABLED",
+      "orcamento_id": "customers/6482320788/campaignBudgets/16219857589"
+    }
+  ],
+  "confirmacao_previa": "d5dc61c7f6f7249046b341e9e6c008a25ffe672a54eb68a2f7086cf54748eab6"
+}

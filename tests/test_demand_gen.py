@@ -189,3 +189,62 @@ def test_cta_da_conta_e_assinatura(base, capsys):
     with pytest.raises(ValueError, match="divergente"):
         d.executar(api, p, chave)
     assert http.call_count == 1
+
+
+def _lembrete(p):
+    aluno = d.P.ALUNOS_POR_PRODUTO["PI"]["google"]["6482320788"]
+    for k in ("meta_id", "acao_id", "acao_nome", "cpa"):
+        p.pop(k)
+    p.update(objetivo="lembrete", campanha="[GA][lembrete][PI-JAN-27][04.01.27]",
+             grupos=[dict(nome="00 - Cadastrados [PI-JAN-27]", utm="00", incluir=["8"], excluir=[aluno], otimizado=False)])
+    p["anuncios"][0]["url"] = "https://youtube.com/live/ABCDEFGHIJK"
+    return p
+
+
+def test_lembrete_maximiza_cliques_sem_meta(base, capsys):
+    api, p, http = base
+    _lembrete(p)
+    d.executar(api, p)
+    ops = http.call_args.kwargs["json"]["mutateOperations"]
+    camp = ops[1]["campaignOperation"]["create"]
+    assert camp["targetSpend"] == {} and "targetCpa" not in camp
+    assert not any("conversionGoalCampaignConfigOperation" in op for op in ops)
+    tv = [op["campaignCriterionOperation"]["create"] for op in ops if "campaignCriterionOperation" in op]
+    assert tv == [dict(campaign=camp["resourceName"], device={"type": "CONNECTED_TV"}, bidModifier=0)]
+    assert "Lembrete: maximizar cliques" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("erro", ["cpa", "nome", "diaria", "aluno"])
+def test_lembrete_recusa(base, erro):
+    api, p, http = base
+    _lembrete(p)
+    if erro == "cpa":
+        p["cpa"] = 4.3
+    elif erro == "nome":
+        p["campanha"] = "[GA][cadastro][captação][PI-JAN-27]"
+    elif erro == "diaria":
+        p["diaria"] = p["diaria_plano"] = 40
+    else:
+        p["grupos"][0]["excluir"] = ["9"]
+    with pytest.raises(ValueError):
+        d.executar(api, p)
+    http.assert_not_called()
+
+
+def test_enviar_imagem_previa_e_releitura(tmp_path, capsys):
+    img = tmp_path / "AD102.png"
+    img.write_bytes(b"\x89PNG fake")
+    api = Mock()
+    api._mutar.return_value = [{"resourceName": "customers/6482320788/assets/555"}]
+    api.buscar.return_value = [{"asset": {"id": "555", "name": "AD102 - LT102 sq", "type": "IMAGE"}}]
+    assert d.enviar_imagem(api, "6482320788", img, "AD102 - LT102 sq") is None
+    api._mutar.assert_not_called()
+    chave = capsys.readouterr().out.split()[-1]
+    assert d.enviar_imagem(api, "6482320788", img, "AD102 - LT102 sq", chave) == "555"
+    op = api._mutar.call_args.args[2][0]["create"]
+    assert op["type"] == "IMAGE" and op["name"] == "AD102 - LT102 sq"
+    img.write_bytes(b"\x89PNG outro")
+    with pytest.raises(ValueError, match="alterada"):
+        d.enviar_imagem(api, "6482320788", img, "AD102 - LT102 sq", chave)
+    with pytest.raises(ValueError):
+        d.enviar_imagem(api, "6482320788", img, "sem codigo")

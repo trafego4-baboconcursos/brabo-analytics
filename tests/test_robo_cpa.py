@@ -91,10 +91,35 @@ def test_ajuste_do_murilo_por_cima_do_corte_fica_de_manha():
 
 def test_travas_das_rodadas_de_comparacao():
     outro = g(1, **BARATO)
-    assert "30 conversões" in um("noite", [g(0, custo=600, conv=29), outro])[0].motivo
     assert "verba" in um("noite", [g(0, **CARO), outro], [rc.Mudanca(em(18), "x", "verba", "c1")])[0].motivo
     assert um("noite", [g(0, conv=40), g(1, conv=40)])[0].acao == "manter"
     assert "piso e teto" in um("madrugada", [g(camp="[GA][cadastro][captação][BV-26]")])[0].motivo
+
+
+@pytest.mark.parametrize("rodada", ["meio_dia", "noite"])
+@pytest.mark.parametrize("conv", [0.5, 1, 14, 29])
+def test_compara_sem_minimo_de_conversoes(rodada, conv):
+    caro = g(0, custo=15 * conv, conv=conv)
+    barato = g(1, custo=5 * conv, conv=conv)
+    assert um(rodada, [caro, barato])[0].novo == 5.52
+    assert um(rodada, [barato, caro])[0].novo == 6.42
+
+
+@pytest.mark.parametrize("produto", sorted(rc.LIMITES))
+def test_baixo_volume_em_todos_os_produtos(produto):
+    camp = CAMP.replace("PI-JAN", produto + "-JAN")
+    caro = g(0, alvo=9, custo=15, conv=1, camp=camp)
+    barato = g(1, alvo=9, custo=5, conv=1, camp=camp)
+    assert um("noite", [caro, barato])[0].novo == 8.28
+    assert um("meio_dia", [barato, caro])[0].novo == 9.63
+
+
+@pytest.mark.parametrize("rodada", ["meio_dia", "noite"])
+def test_sem_cpa_comparavel_mantem(rodada):
+    sem_conv = g(0, custo=20, conv=0)
+    assert um(rodada, [sem_conv, g(1, **BOM)])[0].acao == "manter"
+    assert um(rodada, [sem_conv])[0].acao == "manter"
+    assert um(rodada, [g(custo=0, conv=1)])[0].acao == "manter"
 
 
 def test_so_mexe_com_10_por_cento_de_diferenca():
@@ -126,7 +151,9 @@ def test_volta_das_8h():
     d = volta(g(0, alvo=4.8, **BOM), corte(), outro=g(1, **RUIM))
     assert (d.acao, d.novo) == ("voltar", 6.0)
     assert volta(g(0, alvo=4.8, **RUIM), corte(), outro=g(1, **BOM)).novo == 5.52
-    assert volta(g(0, alvo=4.8, custo=300, conv=14), corte()).novo == 6.0     # pouca entrega: volta inteiro
+    assert volta(g(0, alvo=4.8, custo=300, conv=14), corte()).novo == 5.52
+    assert volta(g(0, alvo=4.8, custo=8, conv=1), corte(), outro=g(1, **BOM)).novo == 5.52
+    assert volta(g(0, alvo=4.8, custo=5, conv=1), corte(), outro=g(1, **RUIM)).novo == 6.0
     assert volta(g(0, alvo=4.8, custo=0, conv=0), corte()).novo == 6.0
     assert volta(g(0, alvo=4.8, custo=200, conv=20), corte()).novo == 5.52    # CPA 10, acima de R$ 9
 

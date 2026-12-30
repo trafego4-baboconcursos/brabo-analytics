@@ -2,7 +2,7 @@
 titulo: "Arquitetura do Brabo Analytics — 2026-11-03"
 area: sistema
 status: vigente
-atualizado: 2026-12-28
+atualizado: 2026-12-30
 responde:
   - "por que a miniatura do criativo abre um video do youtube no lugar do anuncio do meta"
   - "por que video que so roda no youtube aparece sem miniatura no analytics"
@@ -2800,9 +2800,9 @@ Jobs `robo_cpa_*` do `etl/scheduler.py` → `etl/robo_cpa.py`: mudam o CPA desej
 
 - **Por que 18h30 e 23h00:** a ponte da máquina do Murilo roda às 19h00 e 23h30. Rodando antes, com folga para os até 3 minutos do histórico do Google, a ponte vê a mudança do robô e não age. Ela só entra se o robô não tiver mudado nada. O Murilo confere e, se quiser, ajusta por cima.
 - **Horas comparadas às 12h e às 18h30:** as 5 anteriores à última hora fechada (12h usa das 6h às 11h; 18h30, das 12h às 17h). A última hora ainda recebe conversão, e somar desde a 0h misturava a madrugada cara. Em 29/12/26, com as conversões atrasadas, 6 dos 30 grupos teriam outra decisão às 12h.
-- **Volta das 8h (não está na `CPA-4`):** só desfaz corte com cara de automático (20%, ou parado no piso, das 23h às 24h). Corte manual e grupo alterado depois ficam como estão. Grupo com menos de 15 conversões desde a 0h volta ao valor de antes.
+- **Volta das 8h (não está na `CPA-4`):** só desfaz corte com cara de automático (20%, ou parado no piso, das 23h às 24h). Corte manual e grupo alterado depois ficam como estão. Sem conversões desde a 0h, o grupo volta ao valor anterior. Com conversões, mesmo fracionárias, aplica-se a regra de custo sem mínimo de volume.
 - **Limite para subir:** no PI, grupo com CPA acima de R$ 9 não sobe às 12h nem às 18h30, e às 8h volta com 8% a menos (`SUBIR_ATE`). Os outros produtos ainda não têm limite.
-- **Travas:** piso e teto por produto (`LIMITES`; produto fora da lista não é alterado). Nas rodadas de comparação, mínimo de 30 conversões, diferença de 10% ou mais para a campanha e nenhuma mudança de verba da campanha nas últimas 2h.
+- **Travas:** piso e teto por produto (`LIMITES`; produto fora da lista não é alterado). Nas rodadas de comparação, CPA calculável do grupo, CPA positivo da campanha, diferença de 10% ou mais para a campanha e nenhuma mudança de verba da campanha nas últimas 2h.
 - **Gravação:** `Google.definir_cpa_grupos` confere se o alvo ainda é o lido, simula (`validateOnly`), grava uma vez e relê. Só toca em `target_cpa_micros`. O antes e o depois vão para o log antes de gravar.
 - **Diário:** cada rodada que altera CPA acrescenta uma entrada, com o antes e o depois, no fim de `DIARIO_<LANC>_2-CAPTACAO.md` do brabo-brain, pela API do GitHub (`registrar_diario`). Se alguém gravar ao mesmo tempo, relê e tenta de novo, até 4 vezes. Se não conseguir, a rodada segue valendo e a mensagem do Chat pede o registro à mão.
 - **Variáveis do scheduler:** `BRAIN_GITHUB_TOKEN` (token do GitHub restrito ao brabo-brain, só `Contents: Read and write`), `GOOGLE_CHAT_WEBHOOK_URL_ROBO_CPA` (sem ela o robô não grava, só calcula no log), `ROBO_CPA_MODO=sugestao` (volta a só sugerir) e `ROBO_CPA_DESLIGADO=1` (desliga).

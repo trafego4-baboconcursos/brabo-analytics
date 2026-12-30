@@ -10,9 +10,9 @@ A noite roda antes da ponte da máquina do Murilo (19h00 e 23h30): ela vê a mud
 demora até 3 minutos, e não age. O Murilo confere e, se quiser, ajusta por cima. Não aproximar os horários dos dela.
 
 Comparação das 12h e das 18h30: 5 horas, sem a última hora fechada (12h usa 6h-11h; 18h30 usa 12h-17h). A última hora
-ainda recebe conversão, e somar desde a 0h mistura a madrugada cara. Só mexe com diferença de 10% ou mais e 30 conversões.
+ainda recebe conversão, e somar desde a 0h mistura a madrugada cara. Com CPA calculável, exige diferença de 10% ou mais.
 
-Volta das 8h, grupo a grupo: quem está bem, ou com menos de 15 conversões desde a 0h, volta ao CPA desejado de antes do
+Volta das 8h, grupo a grupo: quem está bem ou sem conversões desde a 0h volta ao CPA desejado de antes do
 corte; quem está caro volta com 8% a menos. Só desfaz corte com cara de automático (20%, ou parado no piso, das 23h às
 24h). Mexida manual da noite e grupo alterado depois do corte ficam como estão.
 
@@ -44,9 +44,8 @@ logger = logging.getLogger("etl.robo_cpa")
 RODADAS = {"manha": (8, 0), "meio_dia": (12, 0), "noite": (18, 30), "madrugada": (23, 0)}
 JANELA_HUMANA = {"meio_dia": (10, 30), "noite": (17, 30), "madrugada": (22, 30)}
 PASSO_SOBE, PASSO_BAIXA, CORTE_MADRUGADA = 0.07, 0.08, 0.20   # CPA-4
-MIN_CONVERSOES = 15             # volta das 8h
 # Rodadas de comparação (12h e 18h30):
-MIN_COMPARAR, DIFERENCA_MINIMA, HORAS_COMPARADAS = 30, 0.10, 5
+DIFERENCA_MINIMA, HORAS_COMPARADAS = 0.10, 5
 DESCANSO_VERBA = dt.timedelta(hours=2)
 # (piso, teto) do CPA desejado por produto, em R$: faixa praticada em 2026. O piso segura cortes noturnos seguidos.
 # Produto fora desta lista (ex.: Black) não é alterado.
@@ -168,8 +167,8 @@ def decidir(rodada: str, grupos: list[Grupo], mudancas: list[Mudanca], agora: dt
             if not corte:
                 manter(impede)
                 continue
-            if g.conv < MIN_CONVERSOES:
-                novo, motivo = corte.antes, f"menos de {MIN_CONVERSOES} conversões; volta ao valor de antes"
+            if cpa is None or cpa_c is None:
+                novo, motivo = corte.antes, "sem CPA calculável, volta ao valor de antes"
             elif cpa > cpa_c * 1.005 or cpa > subir_ate:
                 novo, motivo = corte.antes * (1 - PASSO_BAIXA), "caro; volta com 8% a menos"
             else:
@@ -185,8 +184,8 @@ def decidir(rodada: str, grupos: list[Grupo], mudancas: list[Mudanca], agora: dt
         elif g.campanha_id in verba_recente:
             manter("verba da campanha mudou há menos de 2h")
             continue
-        elif g.conv < MIN_COMPARAR:
-            manter(f"menos de {MIN_COMPARAR} conversões")
+        elif cpa is None or not cpa_c:
+            manter("sem CPA de grupo ou campanha para comparação")
             continue
         elif abs(cpa / cpa_c - 1) < DIFERENCA_MINIMA - 1e-9:
             manter(f"menos de {DIFERENCA_MINIMA:.0%} de diferença para a campanha")

@@ -1,0 +1,63 @@
+{
+  "lancamento": "PBC-JAN-27",
+  "descricao": "Captação Facebook (Meta), verba a partir de 12/01 pela curva do ORCAMENTO_PBC-JAN-27 §4 (total do dia R$ 24500, Facebook 35%). Pedido do Gustavo em 30/12/26. Exige as 6 campanhas ACTIVE com a verba anterior. As [best-ads] estão pausadas e fora do plano: se forem ativadas, refazer com as [principal] em 60%. Google não incluído.",
+  "aplicar_em": "2027-01-12",
+  "total_aprovado": 8575.0,
+  "campanhas": [
+    {
+      "plataforma": "meta",
+      "conta": "act_1175937361058463",
+      "id": "120252140849430549",
+      "nome": "[MA][cadastro][captação][quente][principal][PBC-JAN-27][04.01.27]",
+      "valor": 3123.75,
+      "valor_atual": 2550.0,
+      "status": "ACTIVE"
+    },
+    {
+      "plataforma": "meta",
+      "conta": "act_1175937361058463",
+      "id": "120252140849460549",
+      "nome": "[MA][cadastro][captação][quente][potencial][PBC-JAN-27][04.01.27]",
+      "valor": 1837.5,
+      "valor_atual": 1500.0,
+      "status": "ACTIVE"
+    },
+    {
+      "plataforma": "meta",
+      "conta": "act_1175937361058463",
+      "id": "120252140849630549",
+      "nome": "[MA][cadastro][captação][quente][carrossel][PBC-JAN-27][04.01.27]",
+      "valor": 428.75,
+      "valor_atual": 350.0,
+      "status": "ACTIVE"
+    },
+    {
+      "plataforma": "meta",
+      "conta": "act_1175937361058463",
+      "id": "120252140849650549",
+      "nome": "[MA][cadastro][captação][frio][principal][PBC-JAN-27][04.01.27]",
+      "valor": 1715.0,
+      "valor_atual": 1400.0,
+      "status": "ACTIVE"
+    },
+    {
+      "plataforma": "meta",
+      "conta": "act_1175937361058463",
+      "id": "120252140849580549",
+      "nome": "[MA][cadastro][captação][frio][potencial][PBC-JAN-27][04.01.27]",
+      "valor": 735.0,
+      "valor_atual": 600.0,
+      "status": "ACTIVE"
+    },
+    {
+      "plataforma": "meta",
+      "conta": "act_1175937361058463",
+      "id": "120252140845180549",
+      "nome": "[MA][cadastro][captação][específico][principal][PBC-JAN-27][04.01.27]",
+      "valor": 735.0,
+      "valor_atual": 600.0,
+      "status": "ACTIVE"
+    }
+  ],
+  "confirmacao_previa": "dadf0747447298bb5c196ce2962e85e2c088dff6aa6c9ef103369d84a7916662"
+}

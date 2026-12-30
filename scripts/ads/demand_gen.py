@@ -1,6 +1,8 @@
 """Captação Demand Gen. Prévia validada pela API e criação atômica PAUSED."""
 import argparse
+import base64
 from datetime import datetime
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -348,12 +350,49 @@ def executar(api, p, confirmar=None):
     print("Campanha, grupos e anúncios conferidos por ID, todos pausados.")
 
 
+IMAGEM_MAXIMO = 5 * 1024 * 1024  # limite do Google para asset de imagem
+
+
+def enviar_imagem(api, conta, arquivo, nome, confirmar=None):
+    """Sobe uma imagem local como asset da conta Google (para quadradas/horizontais do Demand Gen).
+    Prévia por padrão; a assinatura prende conta, nome e conteúdo do arquivo. Relê o asset pelo ID."""
+    arquivo = Path(arquivo)
+    exigir(re.fullmatch(r"[0-9]{10}", str(conta)), "Conta Google inválida")
+    exigir(arquivo.suffix.lower() in (".png", ".jpg", ".jpeg") and arquivo.is_file(), "Imagem inexistente ou formato inválido")
+    exigir(re.match(r"^AD[0-9]+\b", nome.strip()), "Nome do asset deve começar pelo código AD")
+    dados = arquivo.read_bytes()
+    exigir(0 < len(dados) <= IMAGEM_MAXIMO, "Imagem acima de 5 MB ou vazia")
+    sha = hashlib.sha256(dados).hexdigest()
+    chave = assinatura(["imagem-google", conta, nome, arquivo.name, sha])
+    print("Subir imagem no Google", conta, nome, arquivo.name, len(dados), "bytes sha256", sha)
+    if confirmar is None:
+        print("Prévia sem escrita. Após aprovação use --confirmar", chave)
+        return None
+    exigir(confirmar == chave, "Prévia alterada")
+    exigir(hashlib.sha256(arquivo.read_bytes()).hexdigest() == sha, "Arquivo mudou")
+    res = api._mutar(conta, "assets", [{"create": {"name": nome, "type": "IMAGE",
+                                                   "imageAsset": {"data": base64.b64encode(dados).decode()}}}])
+    exigir(len(res) == 1, "Reconcilie o asset antes de repetir")
+    numero = res[0]["resourceName"].split("/")[-1]
+    lido = api.buscar(conta, f"SELECT asset.id, asset.name, asset.type FROM asset WHERE asset.id = {identificador(numero)}")
+    exigir(len(lido) == 1 and lido[0]["asset"]["name"] == nome and lido[0]["asset"]["type"] == "IMAGE",
+           "Asset não aparece na conta com o nome enviado")
+    print("asset", numero, nome, flush=True)
+    return numero
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("plano", type=Path)
+    parser.add_argument("plano", type=Path, nargs="?")
     parser.add_argument("--confirmar")
+    parser.add_argument("--imagem", type=Path, help="sobe a imagem como asset (com --conta e --nome)")
+    parser.add_argument("--conta")
+    parser.add_argument("--nome")
     args = parser.parse_args()
     try:
+        if args.imagem:
+            enviar_imagem(Google(), args.conta, args.imagem, args.nome or "", args.confirmar)
+            return
         executar(Google(), json.loads(args.plano.read_text(encoding="utf-8-sig")), args.confirmar)
     except Exception as exc:
         print("Interrompido. Confira os IDs antes de repetir.",

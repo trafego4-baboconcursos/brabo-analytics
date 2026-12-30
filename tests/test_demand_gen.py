@@ -229,3 +229,22 @@ def test_lembrete_recusa(base, erro):
     with pytest.raises(ValueError):
         d.executar(api, p)
     http.assert_not_called()
+
+
+def test_enviar_imagem_previa_e_releitura(tmp_path, capsys):
+    img = tmp_path / "AD102.png"
+    img.write_bytes(b"\x89PNG fake")
+    api = Mock()
+    api._mutar.return_value = [{"resourceName": "customers/6482320788/assets/555"}]
+    api.buscar.return_value = [{"asset": {"id": "555", "name": "AD102 - LT102 sq", "type": "IMAGE"}}]
+    assert d.enviar_imagem(api, "6482320788", img, "AD102 - LT102 sq") is None
+    api._mutar.assert_not_called()
+    chave = capsys.readouterr().out.split()[-1]
+    assert d.enviar_imagem(api, "6482320788", img, "AD102 - LT102 sq", chave) == "555"
+    op = api._mutar.call_args.args[2][0]["create"]
+    assert op["type"] == "IMAGE" and op["name"] == "AD102 - LT102 sq"
+    img.write_bytes(b"\x89PNG outro")
+    with pytest.raises(ValueError, match="alterada"):
+        d.enviar_imagem(api, "6482320788", img, "AD102 - LT102 sq", chave)
+    with pytest.raises(ValueError):
+        d.enviar_imagem(api, "6482320788", img, "sem codigo")

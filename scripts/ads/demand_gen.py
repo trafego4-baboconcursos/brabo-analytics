@@ -22,6 +22,11 @@ def parametros(nivel, valor):
     return [{"key": P.GOOGLE_PARAMETROS[nivel], "value": valor}]
 
 
+def lembrete(p):
+    """Plano do lembrete (remarketing): maximizar cliques, sem meta de conversão, destino na live."""
+    return p.get("objetivo") == "lembrete"
+
+
 def recurso(conta, tipo, numero):
     return f"customers/{conta}/{tipo}/{identificador(numero)}"
 
@@ -35,6 +40,8 @@ def conferir_base(api, p):
     exigir(conta in P.ALUNOS_POR_PRODUTO[produto]["google"], "Conta divergente")
     exigir(not any(c["name"].casefold().strip() == p["campanha"].casefold().strip()
                    for c in api.campanhas(conta, codigo)), "Campanha já existe. Confira os IDs")
+    if lembrete(p):
+        return produto
     meta, acao = identificador(p["meta_id"]), identificador(p["acao_id"])
     goals = api.buscar(conta, f"""SELECT custom_conversion_goal.conversion_actions
         FROM custom_conversion_goal WHERE custom_conversion_goal.id={meta}""")
@@ -56,7 +63,9 @@ def publico(p, grupo, listas, produto):
            "Confira inclusão, exclusões e IDs da conta")
     nomes = lambda ids: {i: listas[i][0] for i in ids}
     erros = problemas_publico(grupo["nome"], frio="[frio]" in p["campanha"].lower(),
-                              incluidos=nomes(inc), excluidos=nomes(exc), lancamento=p["lancamento"],
+                              incluidos=nomes(inc), excluidos=nomes(exc),
+                              # Lembrete fala com os cadastrados: a regra de excluí-los não vale (REMARKETING).
+                              lancamento=None if lembrete(p) else p["lancamento"],
                               produto=produto, aluno_id=P.ALUNOS_POR_PRODUTO[produto]["google"][p["conta"]],
                               tamanhos={i: listas[i][1] for i in inc})
     exigir(not erros, "SEG-4 " + " | ".join(erros))
@@ -98,17 +107,23 @@ def botao_video(api, conta, cta):
 def montar(api, p):
     exigir(not set(p) - {"conta", "lancamento", "campanha", "inicio", "fim", "meta_id", "acao_id",
                           "acao_nome", "orcamento_ref", "diaria", "diaria_plano", "cpa", "canal", "revisao",
-                          "empresa", "logo_id", "grupos", "anuncios", "utm_campanha", "cta"}, "Campo de campanha inesperado")
+                          "empresa", "logo_id", "grupos", "anuncios", "utm_campanha", "cta", "objetivo"},
+           "Campo de campanha inesperado")
+    exigir(p.get("objetivo", "captacao") in ("captacao", "lembrete"), "Objetivo deve ser captacao ou lembrete")
+    if lembrete(p):
+        exigir(not {"meta_id", "acao_id", "acao_nome", "cpa"} & p.keys(),
+               "Lembrete maximiza cliques: sem meta de conversão nem CPA")
     produto = conferir_base(api, p)
     conta, nome = p["conta"], p["campanha"]
     inicio, fim = horario(p["inicio"]), horario(p["fim"])
     exigir(datetime.now(BR) < inicio < fim, "Confira a janela futura com fuso")
     exigir(inicio.strftime("%H%M%S") == "000000" and fim.strftime("%H%M%S") == "235959",
            "Google exige início 00:00:00 e fim 23:59:59 em Brasília. Confira as datas")
-    exigir(nome.startswith("[GA][cadastro][captação]") and f'[{p["lancamento"]}]' in nome
+    exigir(nome.startswith("[GA][lembrete]" if lembrete(p) else "[GA][cadastro][captação]") and f'[{p["lancamento"]}]' in nome
            and nome == nome.strip() and p["orcamento_ref"].strip(), "Confira nome e referência do orçamento")
     diaria = centavos(p["diaria"])
-    exigir(diaria == centavos(p["diaria_plano"]) and diaria >= centavos(P.DEMAND_GEN_TCPA_MINIMO),
+    minimo = P.DEMAND_GEN_LEMBRETE_MINIMO if lembrete(p) else P.DEMAND_GEN_TCPA_MINIMO
+    exigir(diaria == centavos(p["diaria_plano"]) and diaria >= centavos(minimo),
            "Verba fora do plano ou abaixo do mínimo")
     exigir(p["grupos"] and p["anuncios"] and p["revisao"].strip(), "Confira grupos e revisão dos anúncios")
     exigir(p["canal"] in ("todos", *CANAIS) and ("[shorts]" in nome.lower()) == (p["canal"] == "shorts"),
@@ -123,16 +138,22 @@ def montar(api, p):
 
     budget = criar("campaignBudget", dict(amountMicros=str(diaria*10000), explicitlyShared=False,
                                           deliveryMethod="STANDARD"), "campaignBudgets")
+    lance = ({"targetSpend": {}} if lembrete(p)
+             else {"targetCpa": {"targetCpaMicros": str(centavos(p["cpa"])*10000)}})
     campanha = criar("campaign", dict(name=nome, advertisingChannelType="DEMAND_GEN", status="PAUSED",
-        campaignBudget=budget, targetCpa={"targetCpaMicros": str(centavos(p["cpa"])*10000)},
+        campaignBudget=budget, **lance,
         startDateTime=inicio.strftime("%Y-%m-%d %H:%M:%S"), endDateTime=fim.strftime("%Y-%m-%d %H:%M:%S"),
         containsEuPoliticalAdvertising="DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
         audienceSetting={"useAudienceGrouped": True}, trackingUrlTemplate=MODELO,
         urlCustomParameters=parametros("campanha", p.get("utm_campanha", nome))), "campaigns")
-    ops.append({"conversionGoalCampaignConfigOperation": {
-        "update": {"resourceName": campanha.replace("/campaigns/", "/conversionGoalCampaignConfigs/"),
-                   "customConversionGoal": recurso(conta, "customConversionGoals", p["meta_id"])},
-        "updateMask": "customConversionGoal"}})
+    if lembrete(p):
+        # Sem TV conectada, como o lembrete do PI-NOV-26 (lance 0 no dispositivo).
+        criar("campaignCriterion", dict(campaign=campanha, device={"type": "CONNECTED_TV"}, bidModifier=0))
+    else:
+        ops.append({"conversionGoalCampaignConfigOperation": {
+            "update": {"resourceName": campanha.replace("/campaigns/", "/conversionGoalCampaignConfigs/"),
+                       "customConversionGoal": recurso(conta, "customConversionGoals", p["meta_id"])},
+            "updateMask": "customConversionGoal"}})
     videos = {}
     if any(a.get("videos") for a in p["anuncios"]):
         for r in api.buscar(conta, "SELECT asset.resource_name, asset.youtube_video_asset.youtube_video_id "
@@ -268,10 +289,13 @@ def conferir_criacao(api, p, resultados, ops):
     exigir(c["name"] == p["campanha"] and c["status"] == "PAUSED" and c["advertisingChannelType"] == "DEMAND_GEN"
            and not b.get("explicitlyShared") and b["resourceName"] in recursos("campaignBudget")
            and int(b["amountMicros"]) == centavos(p["diaria"])*10000, "Confira a campanha e a diária por ID")
-    metas = api.buscar(conta, f"""SELECT conversion_goal_campaign_config.custom_conversion_goal
-        FROM conversion_goal_campaign_config WHERE campaign.id={cid}""")
-    exigir(len(metas) == 1 and metas[0]["conversionGoalCampaignConfig"].get("customConversionGoal")
-           == recurso(conta, "customConversionGoals", p["meta_id"]), "Confira a meta de conversão criada")
+    if lembrete(p):
+        exigir(c.get("biddingStrategyType") == "TARGET_SPEND", "Confira o lance maximizar cliques")
+    else:
+        metas = api.buscar(conta, f"""SELECT conversion_goal_campaign_config.custom_conversion_goal
+            FROM conversion_goal_campaign_config WHERE campaign.id={cid}""")
+        exigir(len(metas) == 1 and metas[0]["conversionGoalCampaignConfig"].get("customConversionGoal")
+               == recurso(conta, "customConversionGoals", p["meta_id"]), "Confira a meta de conversão criada")
     for tabela, tipo, quantidade in (("ad_group", "adGroup", len(p["grupos"])),
                                      ("ad_group_ad", "adGroupAd", len(p["grupos"])*len(p["anuncios"]))):
         linhas = api.buscar(conta, f"SELECT {tabela}.resource_name, {tabela}.status FROM {tabela} WHERE campaign.id={cid}")
@@ -292,9 +316,15 @@ def executar(api, p, confirmar=None):
     chave = assinatura(["demand-gen-v1", p, ops])
     exigir(confirmar is None or confirmar == chave, "Prévia alterada")
     _lote(api, p["conta"], ops, validar=True)
-    print("Meta", p["meta_id"], "ação", p["acao_id"], "logo", p["logo_id"], p["empresa"], p["orcamento_ref"])
-    print("PAUSED", p["conta"], p["campanha"], p["inicio"], p["fim"], p["canal"], p["acao_nome"],
-          "diária", p["diaria"], "CPA", p["cpa"], "anúncios por grupo", len(p["anuncios"]))
+    if lembrete(p):
+        print("Lembrete: maximizar cliques, sem meta de conversão, TV conectada com lance 0. Logo", p["logo_id"],
+              p["empresa"], p["orcamento_ref"])
+        print("PAUSED", p["conta"], p["campanha"], p["inicio"], p["fim"], p["canal"],
+              "diária", p["diaria"], "anúncios por grupo", len(p["anuncios"]))
+    else:
+        print("Meta", p["meta_id"], "ação", p["acao_id"], "logo", p["logo_id"], p["empresa"], p["orcamento_ref"])
+        print("PAUSED", p["conta"], p["campanha"], p["inicio"], p["fim"], p["canal"], p["acao_nome"],
+              "diária", p["diaria"], "CPA", p["cpa"], "anúncios por grupo", len(p["anuncios"]))
     for op in ops:
         ad = op.get("adGroupAdOperation", {}).get("create", {}).get("ad", {})
         if "demandGenVideoResponsiveAd" in ad:

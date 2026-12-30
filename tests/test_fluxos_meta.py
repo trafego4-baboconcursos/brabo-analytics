@@ -170,3 +170,44 @@ def test_retomar_copia_pagina(monkeypatch, erro):
     else:
         versoes.validar_peca(p, cr, "mateus", api=Mock())
     assert cr == antes
+
+
+def _remarketing_plano():
+    p, api, docs = piloto("ABO")
+    p.pop("posicionamento")
+    p["total_vitalicio"] = p.pop("total_diario")
+    p["formato"] = "remarketing_trafego"
+    p["campanha"] = p["campanha"].replace("[cadastro][captação]", "[tráfego][lembrete]")
+    for g in p["conjuntos"]:
+        g["vitalicio"] = g.pop("diaria")
+        g["vitalicio_plano"] = g.pop("diaria_plano")
+    api.listar.return_value = [dict(id=i, name=i) for g in p["conjuntos"] for i in g["incluir"] + g["excluir"]]
+    return p, api, docs
+
+
+def test_remarketing_so_feed_e_janela_do_conjunto():
+    p, api, _ = _remarketing_plano()
+    p["posicionamento"] = "feed"
+    ini, fim = datetime.fromisoformat(p["inicio"]), datetime.fromisoformat(p["fim"])
+    p["conjuntos"][0]["inicio"] = (fim - timedelta(days=1)).isoformat()
+    p["conjuntos"][0]["fim"] = fim.isoformat()
+    _, _, grupos, _, _ = estrutura.montar(api, p)
+    g0, g1 = (grupos[g["conjunto"]] for g in p["conjuntos"][:2])
+    assert g0["targeting"]["facebook_positions"] == ["feed"] and g0["targeting"]["instagram_positions"] == ["stream"]
+    assert pub.horario(g0["start_time"]) == pub.horario(p["conjuntos"][0]["inicio"])
+    assert pub.horario(g1["start_time"]) == pub.horario(p["inicio"])
+
+
+@pytest.mark.parametrize("erro", ["posicao", "so_inicio", "fora"])
+def test_remarketing_recusa_posicao_e_janela(erro):
+    p, api, _ = _remarketing_plano()
+    fim = datetime.fromisoformat(p["fim"])
+    if erro == "posicao":
+        p["posicionamento"] = "reels"
+    elif erro == "so_inicio":
+        p["conjuntos"][0]["inicio"] = p["inicio"]
+    else:
+        p["conjuntos"][0]["inicio"] = p["inicio"]
+        p["conjuntos"][0]["fim"] = (fim + timedelta(days=1)).isoformat()
+    with pytest.raises(ValueError):
+        estrutura.montar(api, p)

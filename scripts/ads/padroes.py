@@ -85,6 +85,7 @@ IDIOMAS_GOOGLE = ["languageConstants/1000", "languageConstants/1003", "languageC
 
 # Piso de verba diária do Demand Gen com Target CPA (abaixo disso o Google recusa).
 DEMAND_GEN_TCPA_MINIMO = 25.40
+DEMAND_GEN_LEMBRETE_MINIMO = 50.00  # piso da diária do lembrete (maximizar cliques); abaixo disso é erro de digitação
 
 # Duração padrão das listas de site (regra de URL). 0 = a pessoa sai da lista na hora (erro real, BV-26).
 LISTA_SITE_DURACAO = 540

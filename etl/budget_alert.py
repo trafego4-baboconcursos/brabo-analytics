@@ -502,6 +502,37 @@ def _etapa_ativa(nome: str, codigo: str, status_meta: dict[str, str], status_goo
     return False
 
 
+def _data(valor) -> date | None:
+    try:
+        return date.fromisoformat(str(valor)[:10])
+    except ValueError:
+        return None
+
+
+def _lancamento_encerrado(cfg: dict, hoje: date) -> bool:
+    """True se hoje já passou do carrinho e do fim de todas as etapas."""
+    fins = [_data(cfg.get("carrinho_end_date"))] + [_data(e.get("end_date")) for e in cfg.get("etapas") or []]
+    fins = [f for f in fins if f]
+    return bool(fins) and hoje > max(fins)
+
+
+def _gastou_hoje_ou_ontem(codigo: str, nome: str, real_hoje: dict, hoje: date) -> bool:
+    """Ontem entra porque às 8h15 o gasto do dia ainda pode estar zerado. Falha na consulta conta
+    como gasto: na dúvida, a etapa continua no relatório."""
+    def _soma(real: dict) -> float:
+        info = real.get(nome) or {}
+        return info.get("spend_meta", 0.0) + info.get("spend_google", 0.0)
+
+    if _soma(real_hoje) > 0:
+        return True
+    ontem = (hoje - timedelta(days=1)).isoformat()
+    try:
+        return _soma(_gasto_db_periodo(codigo, ontem, ontem)) > 0
+    except Exception:
+        logger.exception("Falha ao buscar o gasto de ontem de %s / %s", codigo, nome)
+        return True
+
+
 def _processar_lancamento(codigo: str, cfg: dict, hoje: date, state: dict) -> tuple[str | None, list[str]]:
     """Retorna (bloco_de_mensagem_ou_None, [erros])."""
     if cfg.get("_erro_leitura"):
@@ -542,6 +573,7 @@ def _processar_lancamento(codigo: str, cfg: dict, hoje: date, state: dict) -> tu
 
     real_hoje = _categorizar_gasto(rows_meta_hoje, rows_google_hoje, codigo)
     state_launch = state.setdefault(codigo, {})
+    encerrado = _lancamento_encerrado(cfg, hoje)
 
     linhas: list[str] = []
     for etapa in etapas:
@@ -556,7 +588,17 @@ def _processar_lancamento(codigo: str, cfg: dict, hoje: date, state: dict) -> tu
         # assim se tiver campanha no ar — só fica de fora se não há data E não
         # há campanha ativa.
         ativa_agora = _etapa_ativa(nome, codigo, status_meta, status_google)
+        # Campanha que passou da data final segue ACTIVE/ENABLED até alguém pausar.
+        # Etapa vencida só vale como ativa se ainda estiver gastando.
+        fim = _data(etapa.get("end_date"))
+        if ativa_agora and fim and hoje > fim:
+            ativa_agora = _gastou_hoje_ou_ontem(codigo, nome, real_hoje, hoje)
         if not ativa_agora and (inicio is None or hoje < inicio):
+            continue
+
+        # Lançamento já encerrado sai em silêncio, sem aviso de fechamento atrasado.
+        if not ativa_agora and encerrado:
+            state_launch[nome] = "paused"
             continue
 
         estava_ativa = state_launch.get(nome, "active") == "active"
